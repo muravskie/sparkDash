@@ -13,6 +13,7 @@ import { SideBySide } from "./SideBySide";
 import { fmtDate, fmtDuration, fmtNum } from "./format";
 import { useToolEvalResult } from "./hooks";
 import { Notice, Skeleton } from "./parts";
+import { engineLabel } from "../../../shared/llmBackends.js";
 import { CATEGORY_NAMES } from "./normalize";
 import { statusLabel, statusTone } from "./status";
 
@@ -35,6 +36,7 @@ interface HistoryProps {
 function headline(run: ToolEvalRun): string {
   const s = run.summary;
   if (s?.finalScore != null) return fmtNum(s.finalScore, 1);
+  if (s?.rating && /^withheld$/i.test(s.rating)) return s.rating;
   return "–";
 }
 
@@ -130,7 +132,9 @@ export function History({ sparkId, sparkName, type, runs, error, followedId, vie
                 </div>
                 <div className="te-faint te-run__sub">
                   {r.label ? `${fmtDate(r.startedAt)} · ` : ""}
-                  {r.model ?? t("ui.autoModel")} · {dur != null ? fmtDuration(dur) : t("ui.inProgress")}
+                  {r.model ?? t("ui.autoModel")}
+                  {r.summary?.engine || engineLabel(r.summary?.backend, r.summary?.engineVersion) ? ` · ${r.summary?.engine || engineLabel(r.summary?.backend, r.summary?.engineVersion)}` : ""}
+                  {" · "}{dur != null ? fmtDuration(dur) : t("ui.inProgress")}
                   {r.summary?.counts ? ` · ${r.summary.counts.pass}/${r.summary.counts.partial}/${r.summary.counts.fail} pass/partial/fail` : ""}
                   {r.summary?.safetyWarnings ? " · " + t("history.safetyCount", { count: r.summary.safetyWarnings }) : ""}
                 </div>

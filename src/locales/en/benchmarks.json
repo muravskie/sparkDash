@@ -4,13 +4,19 @@
     "benchmarks": "Benchmarks",
     "benchmark": "Benchmark",
     "runOn": "Run on",
-    "noSparks": "No Sparks available"
+    "noSparks": "No Sparks available",
+    "uiLoading": "Opening the workbench on this Spark…",
+    "uiFailed": "The workbench did not start.",
+    "uiInstall": "Install the workbench",
+    "uiRetry": "Try again",
+    "uiFrame": "Tool Eval Bench workbench"
   },
   "catalog": {
     "decode": { "label": "Decode", "blurb": "Generation speed (tokens/s) at rising concurrency." },
     "prefill": { "label": "Prefill", "blurb": "Prompt processing speed and time to first token across context sizes." },
     "quality": { "label": "Quality", "blurb": "A fixed, seeded quality suite to compare models, quantisations and KV-cache formats.", "tab": "Suite" },
-    "toolEval": { "label": "Tool Eval Bench", "blurb": "Tool-calling quality across 69 deterministic scenarios (selection, parameters, multi-step, safety).", "family": "Tool Eval Bench" },
+    "toolEval": { "label": "Tool Eval Bench", "blurb": "Tool-calling quality across 69 deterministic scenarios (selection, parameters, multi-step, safety).", "family": "Tool Eval Bench", "tab": "Runs", "subTabs": "Tool Eval views" },
+    "toolEvalUi": { "label": "Workbench", "blurb": "The tool-eval-bench workbench on this Spark: traces, rubric cohorts, and comparisons from the same runs.", "tab": "Workbench" },
     "campaign": { "label": "Campaign", "blurb": "Decode, prefill, quality, and tool-eval in one pass, with one shared setup." },
     "qualityCompare": {
       "label": "Quality compare",
@@ -239,8 +245,8 @@
     "tool": {
       "short": "Short (15 scenarios)",
       "regular": "Regular (69 scenarios)",
-      "regular-hard": "Regular + Hard (92 scenarios)",
-      "hard": "Hard mode only (23 scenarios)"
+      "regular-hard": "Regular + Hard (109 scenarios)",
+      "hard": "Hard mode only (40 scenarios)"
     },
     "toolHelp": {
       "short": "The 15 core scenarios. A fast check, on its own scale.",

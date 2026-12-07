@@ -3,7 +3,8 @@
  *
  * Source of truth for: server-side validation, building the argument list, and the
  * form the Tool Eval page renders (served by GET /api/tool-eval/spec). Mirrors the
- * tool's own parser (src/tool_eval_bench/cli/legacy_parser.py, schema version 7).
+ * flat flags of tool-eval-bench 3.2 (argument schema 13). The legacy flat parser is
+ * still accepted when no subcommand is given.
  *
  * kind:
  *   bool    --flag                          int / float  --flag N (min / max)
@@ -38,7 +39,8 @@ export const GROUPS = [
 ];
 
 export const BACKENDS = [
-  "vllm", "litellm", "llamacpp", "sglang", "gemini", "openai", "anthropic", "ninfer", "tensorfold", "halogen", "unknown",
+  "vllm", "litellm", "llamacpp", "sglang", "gemini", "openai", "anthropic", "ninfer", "tensorfold", "halogen",
+  "strata", "tabbyapi", "tandemllm", "flare", "splash", "unknown",
 ];
 
 export const SPEC_METHODS = [
@@ -73,6 +75,7 @@ export const ARG_SPEC = [
   o("categories", "list", "scenarios", "Categories", "Run only these categories (letters A–P). Empty = all.", { itemPattern: /^[A-Pa-p]$/, maxItems: 16, choices: CATEGORY_LETTERS }),
   o("hardmode", "bool", "scenarios", "Include Hard Mode", "Add the Hard Mode scenarios (category P): adversarial, stateful, transactional."),
   o("hardmode-only", "bool", "scenarios", "Hard Mode only", "Run only Hard Mode scenarios (shortcut for --hardmode --categories P)."),
+  o("locale", "choice", "scenarios", "Locale", "Send the language-neutral scenarios in this language. English stays the default, and a locale run is its own score cohort.", { choices: ["de", "es", "zh", "ja"] }),
   o("variant-seed", "int", "scenarios", "Variant seed", "Use versioned deterministic fixture variants; unchanged scenarios stay as controls.", { min: 0, max: 2147483647 }),
   o("scenario-pack", "repeat", "scenarios", "Held-out scenario packs", "Directory of a YAML scenario pack on the Spark, one per line. Pack prompts are withheld from reports.", { itemPattern: /^(~\/|\/)[A-Za-z0-9._@+=,/-]{1,300}$/, maxItems: 10 }),
   o("pack-only", "bool", "scenarios", "Packs only", "Run only the scenarios from the packs above (skip the public suite)."),
@@ -165,8 +168,8 @@ export const ARG_SPEC = [
   o("needle-lengths", "int", "needle", "Lengths", "Haystack sizes up to the context window (default 4).", { min: 1, max: 50, default: 4 }),
 
   // ── Decision model ──
-  o("decision", "bool", "decision", "Run decision-model benchmark", "llama.cpp /v1/systemone, after the tool-call scenarios."),
-  o("decision-only", "bool", "decision", "Decision only", "Skip the tool-call scenarios and the chat pre-flight."),
+  o("decision-bench", "bool", "decision", "Run decision-model benchmark", "llama.cpp /v1/systemone, after the tool-call scenarios."),
+  o("decision-bench-only", "bool", "decision", "Decision only", "Skip the tool-call scenarios and the chat pre-flight."),
 ];
 
 const BY_NAME = new Map(ARG_SPEC.map((s) => [s.name, s]));

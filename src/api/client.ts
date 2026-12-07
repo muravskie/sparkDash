@@ -1087,6 +1087,10 @@ export function fetchToolEvalInstallCommand(sparkId: string, extras: string[], u
   return teFetch(`${teBase(sparkId)}/install-command?${q}`);
 }
 
+export function openToolEvalUi(sparkId: string): Promise<{ ok: boolean; prefix: string }> {
+  return teFetch(`${teBase(sparkId)}/ui/session`, post({}));
+}
+
 export function startToolEvalInstall(sparkId: string, extras: string[], upgrade: boolean): Promise<{ job: ToolEvalJob; command: string }> {
   return teFetch(`${teBase(sparkId)}/install`, post({ extras, upgrade }));
 }

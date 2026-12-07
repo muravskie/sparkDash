@@ -4,6 +4,8 @@ import os from "node:os";
 
 /** HttpOnly cookie that carries the dashboard token for the OpenCode proxy only. */
 export const AGENT_PROXY_COOKIE = "sparkdash_agent";
+/** HttpOnly cookie for the framed Tool Eval workbench. Path-scoped to that proxy; it does not authenticate the rest of the API. */
+export const TEB_UI_COOKIE = "sparkdash_teb";
 
 export function configuredToken() {
   const token = process.env.SPARKDASH_TOKEN || process.env.DASHBOARD_TOKEN || "";
@@ -149,6 +151,11 @@ function isAgentProxyPath(req) {
   return path === "/agent/proxy" || path.startsWith("/agent/proxy/");
 }
 
+function isToolEvalUiPath(req) {
+  const candidates = [req?.path, req?.originalUrl, req?.url];
+  return candidates.some((candidate) => typeof candidate === "string" && /^\/api\/sparks\/[^/]+\/tool-eval\/ui(\/|$|\?)/i.test(candidate));
+}
+
 function readCookie(header, name) {
   if (!header) return "";
   for (const part of String(header).split(";")) {
@@ -174,6 +181,7 @@ export function authenticate(req, opts = {}) {
   // the cookie it set itself after a token check. That cookie does not authenticate
   // the dashboard API.
   if (!provided && (opts.agentCookie || isAgentProxyPath(req))) provided = readCookie(req.headers?.cookie, AGENT_PROXY_COOKIE);
+  if (!provided && isToolEvalUiPath(req)) provided = readCookie(req.headers?.cookie, TEB_UI_COOKIE);
   if (!provided || !tokensEqual(provided, expected)) {
     return { ok: false, status: 401, error: "Authentication required" };
   }

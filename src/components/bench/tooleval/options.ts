@@ -72,8 +72,8 @@ export const TYPE_CONFIG: Record<string, TypeConfig> = {
     forced: { "needle-only": true },
   },
   decision: {
-    groups: [{ id: "connection" }, { id: "decision", hide: ["decision", "decision-only"] }, { id: "output" }],
-    forced: { "decision-only": true },
+    groups: [{ id: "connection" }, { id: "decision", hide: ["decision-bench", "decision-bench-only"] }, { id: "output" }],
+    forced: { "decision-bench-only": true },
   },
 };
 

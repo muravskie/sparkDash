@@ -132,6 +132,8 @@ describe("normalize + compare", () => {
     expect(m.scenarios[0].status).toBe("pass");
     expect(normalizeToolResult("nope")).toBeNull();
     expect(n.medianTurnMs).toBeNull();
+    expect(n.rubricVersion).toBeNull();
+    expect(normalizeToolResult({ final_score: null, rating: "Withheld", metadata: { eval_rubric_version: "3" }, scores: {} })!.rubricVersion).toBe("3");
   });
   it("keeps median turn time when the CLI JSON has it", () => {
     const n = normalizeToolResult({ median_turn_ms: 3000, responsiveness: 50, scores: {} })!;

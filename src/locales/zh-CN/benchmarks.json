@@ -4,13 +4,19 @@
     "benchmarks": "基准测试",
     "benchmark": "基准测试",
     "runOn": "运行位置",
-    "noSparks": "没有可用的 Spark"
+    "noSparks": "没有可用的 Spark",
+    "uiLoading": "正在这台 Spark 上打开工作台…",
+    "uiFailed": "工作台没有启动。",
+    "uiInstall": "安装工作台",
+    "uiRetry": "重试",
+    "uiFrame": "工具评测工作台"
   },
   "catalog": {
     "decode": { "label": "解码", "blurb": "在逐步提高并发时测试生成速度（tokens/s）。" },
     "prefill": { "label": "预填充", "blurb": "跨上下文长度测试提示词处理速度和首个 token 时间。" },
     "quality": { "label": "质量", "blurb": "使用固定随机种子的质量套件比较模型、量化方式和 KV 缓存格式。", "tab": "套件" },
-    "toolEval": { "label": "工具调用评测", "blurb": "通过 69 个确定性场景评测工具调用质量（选择、参数、多步和安全）。", "family": "工具调用评测" },
+    "toolEval": { "label": "工具调用评测", "blurb": "通过 69 个确定性场景评测工具调用质量（选择、参数、多步和安全）。", "family": "工具调用评测", "tab": "运行", "subTabs": "工具评测视图" },
+    "toolEvalUi": { "label": "工作台", "blurb": "这台 Spark 上的 tool-eval-bench 工作台：同一次运行的轨迹、评分分组和对比。", "tab": "工作台" },
     "campaign": { "label": "组合评测", "blurb": "用同一套设置依次运行解码、预填充、质量和工具调用评测。" },
     "qualityCompare": {
       "label": "质量比较",
@@ -239,8 +245,8 @@
     "tool": {
       "short": "短程（15 个场景）",
       "regular": "常规（69 个场景）",
-      "regular-hard": "常规 + 困难（92 个场景）",
-      "hard": "仅困难模式（23 个场景）"
+      "regular-hard": "常规 + 困难（109 个场景）",
+      "hard": "仅困难模式（40 个场景）"
     },
     "toolHelp": {
       "short": "15 个核心场景。适合快速检查，分数刻度与常规不同。",

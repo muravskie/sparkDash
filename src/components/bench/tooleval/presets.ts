@@ -75,7 +75,7 @@ export function simpleTemplates(type: string): SimpleTemplate[] {
         label: "Regular + Hard mode",
         help: "The full suite plus the Hard Mode scenarios.",
         values: { hardmode: true, seed: "42" },
-        size: "92 scenarios",
+        size: "109 scenarios",
         time: "about 15–30 min",
       },
       {
@@ -91,7 +91,7 @@ export function simpleTemplates(type: string): SimpleTemplate[] {
         label: "Hard mode only",
         help: "Only the adversarial Hard Mode scenarios: stateful, transactional and tricky. For models that ace the regular run.",
         values: { "hardmode-only": true, seed: "42" },
-        size: "23 scenarios",
+        size: "40 scenarios",
         time: "about 5–10 min",
       },
     ];

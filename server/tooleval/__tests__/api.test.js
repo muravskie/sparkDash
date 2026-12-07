@@ -100,7 +100,7 @@ test("Tool Eval over HTTP: spec, status, preview, validation, a streamed run, it
   assert.match(status.body.version, /9\.9\.9/);
 
   const cmd = await api(port, `${base}/install-command?extras=perf`);
-  assert.match(cmd.body.command, /tool-eval-bench\[perf\]/);
+  assert.match(cmd.body.command, /tool-eval-bench\[web,perf\] @ git\+https:\/\/github.com\/SeraphimSerapis\/tool-eval-bench.git@v3\.2\.0/);
 
   // Validation errors come back as 400 with readable messages.
   const bad = await api(port, `${base}/runs`, { method: "POST", body: JSON.stringify({ type: "tool-eval", options: { seed: "abc", temperature: 9 } }) });

@@ -25,6 +25,7 @@ export const BENCH_TYPES: readonly BenchType[] = [
   { id: "quality", label: "Quality", blurb: "A fixed, seeded quality suite to compare models, quantisations and KV-cache formats.", engine: "sparkdash", family: "sparkDash" },
   { id: "quality-compare", label: "Quality compare", blurb: "Any two saved quality runs side by side, from any units: where one build is better, in plain words and in numbers.", engine: "sparkdash", family: "sparkDash", subPageOf: "quality" },
   { id: "tool-eval", label: "Tool Eval Bench", blurb: "Tool-calling quality across 69 deterministic scenarios (selection, parameters, multi-step, safety).", engine: "tool-eval", family: "Tool Eval Bench" },
+  { id: "tool-eval-ui", label: "Workbench", blurb: "The tool-eval-bench workbench on this Spark: traces, rubric cohorts, and comparisons from the same runs.", engine: "tool-eval", family: "Tool Eval Bench", subPageOf: "tool-eval" },
   { id: "campaign", label: "Campaign", blurb: "Decode, prefill, quality, and tool-eval in one pass, with one shared setup.", engine: "sparkdash", family: "sparkDash" },
 ];
 

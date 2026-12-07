@@ -33,3 +33,18 @@ export function backendLabel(backend) {
   if (backend == null || backend === "") return null;
   return BACKEND_LABELS[backend] || String(backend);
 }
+
+/**
+ * Name and version together, the way a campaign names an engine ("TensorFold 1.3.2").
+ * A version already inside the name is not repeated.
+ * @param {string | null | undefined} backend
+ * @param {string | null | undefined} [version]
+ * @returns {string | null}
+ */
+export function engineLabel(backend, version) {
+  const name = backendLabel(backend);
+  const ver = typeof version === "string" ? version.trim() : "";
+  if (!name) return ver || null;
+  if (!ver || name.includes(ver)) return name;
+  return `${name} ${ver}`;
+}

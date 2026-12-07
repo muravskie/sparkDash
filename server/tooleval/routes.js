@@ -1,7 +1,9 @@
+import { TEB_UI_COOKIE, configuredToken } from "../auth.js";
 import { buildToolEvalArgs, mayUseSavedKey, splitExtraArgs, validateBaseUrl } from "./argv.js";
 import { ALLOWED_EXTRAS, installCommandLine, runDirRef } from "./commands.js";
 import { isValidRunId, newRunId } from "./ToolEvalStore.js";
 import { publicSpec } from "./spec.js";
+import { proxyToolEvalUi, uiPrefix } from "./uiProxy.js";
 
 /** Benchmark pages served by the tool-eval-bench engine. */
 export const TOOL_EVAL_TYPES = {
@@ -78,6 +80,60 @@ export function registerToolEvalRoutes(app, { registry, manager, store, allowRun
     }
     return { type, built, port, label: typeof options.label === "string" ? options.label : "", usedSavedKey: savedApiKey != null && !!built.env.TOOL_EVAL_API_KEY };
   };
+
+  const uiSession = async (req, res) => {
+    const spark = sparkOr404(req, res);
+    if (!spark) return null;
+    if (!allowRun(principalKey(req))) {
+      rejectLimited(res, "Too many requests; try again shortly");
+      return null;
+    }
+    const session = await manager.ensureUi(spark, { fresh: req.query.fresh === "1" });
+    if (!session.ok) {
+      res.status(503).json({ error: session.error });
+      return null;
+    }
+    return session;
+  };
+
+  app.post(`${base}/ui/session`, async (req, res) => {
+    const session = await uiSession(req, res);
+    if (!session) return;
+    const token = configuredToken();
+    if (token) {
+      const secure = Boolean(req.secure) || req.headers["x-forwarded-proto"] === "https";
+      res.cookie(TEB_UI_COOKIE, token, { httpOnly: true, sameSite: "strict", secure, path: uiPrefix(req.params.id) });
+    }
+    res.json({ ok: true, prefix: uiPrefix(req.params.id) });
+  });
+
+  const proxyUi = async (req, res) => {
+    const spark = sparkOr404(req, res);
+    if (!spark) return;
+    const method = String(req.method || "GET").toUpperCase();
+    // Asset and read requests would exhaust the run limiter before the page finished loading.
+    if (method !== "GET" && method !== "HEAD" && !allowRun(principalKey(req))) return rejectLimited(res, "Too many requests; try again shortly");
+    let session = await manager.ensureUi(spark);
+    if (!session.ok) return res.status(503).json({ error: session.error });
+    const secure = Boolean(req.secure) || req.headers["x-forwarded-proto"] === "https";
+    const prefix = uiPrefix(spark.id);
+    try {
+      await proxyToolEvalUi(req, res, { host: session.host, port: session.port, token: session.token, prefix, secure });
+    } catch (err) {
+      if (res.headersSent) return;
+      session = await manager.ensureUi(spark, { fresh: true });
+      if (!session.ok) return res.status(503).json({ error: session.error });
+      try {
+        await proxyToolEvalUi(req, res, { host: session.host, port: session.port, token: session.token, prefix, secure });
+      } catch (again) {
+        if (!res.headersSent) res.status(502).json({ error: again instanceof Error ? again.message : err.message });
+      }
+    }
+  };
+  app.use(`${base}/ui`, (req, res, next) => {
+    if (req.method === "POST" && (req.path === "/session" || req.path.endsWith("/session"))) return next();
+    return proxyUi(req, res);
+  });
 
   app.get("/api/tool-eval/spec", (_req, res) => {
     res.json({

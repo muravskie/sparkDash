@@ -168,7 +168,7 @@ if command -v python3 >/dev/null 2>&1; then
 python3 - <<'PY'
 import json, urllib.request
 req = urllib.request.Request(
-    "https://api.github.com/repos/SeraphimSerapis/tool-eval-bench/commits/HEAD",
+    "https://api.github.com/repos/SeraphimSerapis/tool-eval-bench/commits/v3.2.0",
     headers={"User-Agent": "sparkdash", "Accept": "application/vnd.github+json"},
 )
 try:
@@ -185,17 +185,22 @@ fi
 `);
 }
 
-export const INSTALL_SOURCE = "git+https://github.com/SeraphimSerapis/tool-eval-bench.git";
+/** Pinned release. `uv tool upgrade` would follow git HEAD and leave this panel behind the CLI. */
+export const TEB_VERSION = "v3.2.0";
+export const INSTALL_SOURCE = `git+https://github.com/SeraphimSerapis/tool-eval-bench.git@${TEB_VERSION}`;
 export const ALLOWED_EXTRAS = ["perf", "hf"];
+/** The workbench panel needs Starlette. Always installed; perf and hf stay optional. */
+const REQUIRED_EXTRAS = ["web"];
+/** Loopback port of `tool-eval-bench serve` on the Spark. Not 8765, which a manual serve may already hold. */
+export const TEB_UI_PORT = 18765;
 
 /** The install / upgrade command line, shown to the user before they confirm. */
 export function installCommandLine({ extras = [], upgrade = false } = {}) {
-  const ex = extras.filter((e) => ALLOWED_EXTRAS.includes(e));
-  const target = ex.length ? `tool-eval-bench[${ex.join(",")}] @ ${INSTALL_SOURCE}` : INSTALL_SOURCE;
-  const reinstall = `uv tool install --force "${target}"`;
-  // `uv tool upgrade` only knows tools that uv itself installed; a copy put there by pip/pipx makes it
-  // fail with "is not installed". In that case fall back to a reinstall from GitHub, which takes over.
-  return upgrade ? `uv tool upgrade tool-eval-bench || ${reinstall}` : reinstall;
+  const ex = [...REQUIRED_EXTRAS, ...extras.filter((e) => ALLOWED_EXTRAS.includes(e))];
+  const target = `tool-eval-bench[${ex.join(",")}] @ ${INSTALL_SOURCE}`;
+  // Upgrade is the same pinned reinstall. A floating `uv tool upgrade` would leave v3.2.0.
+  void upgrade;
+  return `uv tool install --force "${target}"`;
 }
 
 export function buildInstallProgram({ extras = [], upgrade = false, nonce = "" } = {}) {
@@ -233,4 +238,117 @@ ${HELPERS}
 [ -d "$RD" ] || { echo GONE; exit 0; }
 if [ "$PID" != 0 ] && alive; then echo ALIVE; else echo "EXIT=$(cat "$X" 2>/dev/null || echo -1)"; fi
 `);
+}
+
+/**
+ * Start (or reuse) `tool-eval-bench serve` in the tool's work directory and print PORT and TOKEN.
+ * The process title marker `sparkdash-teb-ui` is how a later call tells its own server from a
+ * recycled pid. The token file is mode 600 and is never placed on a command line.
+ */
+export function buildEnsureUiProgram() {
+  return wrap(`
+${PATH_LINE}
+WD="${WORK_DIR}"
+PORT=${TEB_UI_PORT}
+mkdir -p "$WD" || exit 1
+TOKEN="$WD/serve.token"
+PIDF="$WD/serve.pid"
+LOG="$WD/serve.log"
+ours() {
+  [ -r "/proc/$1/cmdline" ] || return 1
+  tr '\\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -q tool-eval-bench
+}
+listening() {
+  python3 - "$PORT" <<'PY'
+import sys, urllib.request
+try:
+    urllib.request.urlopen("http://127.0.0.1:%s/static/styles.css" % sys.argv[1], timeout=2).read(1)
+except Exception:
+    sys.exit(1)
+PY
+}
+token_from_log() {
+  python3 - "$LOG" <<'PY'
+import re, sys
+try:
+    text = open(sys.argv[1], errors="replace").read()
+except OSError:
+    sys.exit(0)
+text = re.sub(r"\x1b\[[0-9;]*m", "", text)
+found = re.findall(r"[?&]token=([A-Za-z0-9_\-]+)", text)
+print(found[-1] if found else "")
+PY
+}
+if [ -s "$TOKEN" ] && [ -f "$PIDF" ]; then
+  PID=$(cat "$PIDF" 2>/dev/null || echo 0)
+  if [ "$PID" != 0 ] && kill -0 "$PID" 2>/dev/null && ours "$PID" && listening; then
+    echo "PORT=$PORT"
+    echo "TOKEN=$(cat "$TOKEN")"
+    exit 0
+  fi
+fi
+BIN=$(command -v tool-eval-bench) || { echo "ERROR=tool-eval-bench is not installed. Use Install the workbench on the Workbench tab."; exit 1; }
+rm -f "$TOKEN" "$PIDF"
+: > "$LOG"
+cd "$WD" || exit 1
+# setsid so this short script exiting does not hang up the server.
+setsid "$BIN" serve --serve-host 127.0.0.1 --serve-port "$PORT" >> "$LOG" 2>&1 < /dev/null &
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60; do
+  GOT=$(token_from_log)
+  if [ -n "$GOT" ] && listening; then
+    umask 077
+    printf '%s' "$GOT" > "$TOKEN"
+    python3 - "$PORT" "$PIDF" <<'PY'
+import os, sys
+port, pid_path = int(sys.argv[1]), sys.argv[2]
+want = f"{port:04X}"
+inodes = set()
+for line in open("/proc/net/tcp", errors="replace"):
+    parts = line.split()
+    if len(parts) < 10 or parts[3] != "0A":
+        continue
+    if parts[1].rsplit(":", 1)[-1].upper() == want:
+        inodes.add(parts[9])
+for pid in os.listdir("/proc"):
+    if not pid.isdigit():
+        continue
+    fd = f"/proc/{pid}/fd"
+    try:
+        names = os.listdir(fd)
+    except OSError:
+        continue
+    for name in names:
+        try:
+            target = os.readlink(f"{fd}/{name}")
+        except OSError:
+            continue
+        if target.startswith("socket:[") and target[8:-1] in inodes:
+            cmd = open(f"/proc/{pid}/cmdline", "rb").read()
+            if b"tool-eval-bench" in cmd:
+                open(pid_path, "w").write(pid)
+                sys.exit(0)
+PY
+    echo "PORT=$PORT"
+    echo "TOKEN=$GOT"
+    exit 0
+  fi
+  sleep 0.5
+done
+echo "ERROR=$(tail -n 8 "$LOG" 2>/dev/null | tr '\\n' ' ' | cut -c1-400)"
+exit 1
+`);
+}
+
+/** PORT and TOKEN lines from buildEnsureUiProgram, or an error. */
+export function parseUiReady(output) {
+  const kv = {};
+  for (const line of String(output || "").split("\n")) {
+    const i = line.indexOf("=");
+    if (i > 0) kv[line.slice(0, i)] = line.slice(i + 1).trim();
+  }
+  const port = Number(kv.PORT);
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || !kv.TOKEN) {
+    return { ok: false, error: kv.ERROR || "The Tool Eval Bench UI did not start" };
+  }
+  return { ok: true, port, token: kv.TOKEN };
 }

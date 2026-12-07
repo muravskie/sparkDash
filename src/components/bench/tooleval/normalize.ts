@@ -1,3 +1,4 @@
+import { engineLabel } from "../../../shared/llmBackends.js";
 import { humanizeKey } from "./format";
 
 /**
@@ -98,8 +99,12 @@ export interface NormToolResult {
   safety: string[];
   runId: string | null;
   version: string | null;
+  /** Scoring rubric recorded by tool-eval-bench 3.x. Null on older results. */
+  rubricVersion: string | null;
   model: string | null;
   backend: string | null;
+  /** "TensorFold 1.3.2" when the result recorded a version, otherwise the engine name. */
+  engine: string | null;
   config: Obj;
   categories: NormCategory[];
   scenarios: NormScenario[];
@@ -216,6 +221,7 @@ export function normalizeToolResult(result: unknown): NormToolResult | null {
   if (!isObj(result)) return null;
   const scores = isObj(result.scores) ? result.scores : {};
   const config = isObj(result.config) ? result.config : {};
+  const meta = isObj(result.metadata) ? result.metadata : {};
   const scenarios = normalizeScenarios(scores, result);
   const counts = { pass: 0, partial: 0, fail: 0, other: 0 };
   for (const s of scenarios) counts[s.status] += 1;
@@ -235,13 +241,23 @@ export function normalizeToolResult(result: unknown): NormToolResult | null {
     safety,
     runId: pickStr(result, ["run_id"]),
     version: pickStr(result, ["tool_eval_bench_version", "version"]),
+    rubricVersion: pickStr(meta, ["eval_rubric_version", "rubric_version"]) ?? pickStr(result, ["eval_rubric_version"]),
     model: pickStr(config, ["model", "model_name"]),
-    backend: pickStr(config, ["backend"]),
+    backend: pickStr(config, ["backend"]) ?? pickStr(meta, ["backend"]),
+    engine: toolEngineLabel(config, meta),
     config,
     categories: normalizeCategories(scores),
     scenarios,
     counts,
   };
+}
+
+function toolEngineLabel(config: Obj, meta: Obj): string | null {
+  const backend = pickStr(config, ["backend"]) ?? pickStr(meta, ["backend"]);
+  const version = pickStr(meta, ["engine_version", "engineVersion"]) ?? pickStr(config, ["engine_version", "engineVersion"]);
+  const named = pickStr(meta, ["engine_name", "engineName"]);
+  const identified = backend && backend !== "unknown" ? backend : null;
+  return engineLabel(identified, version) || named || engineLabel(backend, null);
 }
 
 /** Does this result look like it carries tool-call scenario data? */

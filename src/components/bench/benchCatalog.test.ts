@@ -6,8 +6,9 @@ describe("bench catalog", () => {
     expect(BENCH_TYPES.some((b) => b.id === "quality-compare")).toBe(true);
     expect(NAV_BENCH_TYPES.some((b) => b.id === "quality-compare")).toBe(false);
     expect(benchTypeById("quality-compare")?.subPageOf).toBe("quality");
-    // Every nav type is a real catalog entry, and nothing else is a sub-page today.
-    expect(NAV_BENCH_TYPES.length).toBe(BENCH_TYPES.length - 1);
+    expect(benchTypeById("tool-eval-ui")?.subPageOf).toBe("tool-eval");
+    expect(NAV_BENCH_TYPES.some((b) => b.id === "tool-eval-ui")).toBe(false);
+    expect(NAV_BENCH_TYPES.length).toBe(BENCH_TYPES.length - 2);
   });
 
   it("marks the parent bench active while one of its sub-pages is open", () => {
@@ -16,5 +17,7 @@ describe("bench catalog", () => {
     expect(benchNavActive(quality, "quality-compare")).toBe(true);
     expect(benchNavActive(quality, "decode")).toBe(false);
     expect(benchNavActive(quality, null)).toBe(false);
+    const toolEval = benchTypeById("tool-eval")!;
+    expect(benchNavActive(toolEval, "tool-eval-ui")).toBe(true);
   });
 });

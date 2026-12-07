@@ -1,11 +1,14 @@
 import crypto from "crypto";
 import { StringDecoder } from "node:string_decoder";
 import { defaultSpawn, LineSplitter } from "../llmlaunch/LauncherManager.js";
+import { engineLabel } from "../../src/shared/llmBackends.js";
+import { openSshLlmTunnel } from "../collectors/llmTunnel.js";
 import {
   exitToken,
   buildAttachProgram,
   buildCheckProgram,
   buildDeleteRunProgram,
+  buildEnsureUiProgram,
   buildInstallProgram,
   buildOnceProgram,
   buildReadResultProgram,
@@ -13,6 +16,7 @@ import {
   buildStatusProgram,
   buildUpdateCheckProgram,
   buildStopProgram,
+  parseUiReady,
   secretsPayload,
 } from "./commands.js";
 
@@ -97,6 +101,38 @@ export function emptyProgress() {
 }
 
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const str = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
+
+/** Engine name and version from the tool's own metadata. Unknown stays unknown. */
+export function engineFields(result) {
+  const config = result?.config && typeof result.config === "object" ? result.config : {};
+  const meta = result?.metadata && typeof result.metadata === "object" ? result.metadata : {};
+  const backend = str(config.backend) || str(meta.backend);
+  const version = str(meta.engine_version) || str(meta.engineVersion);
+  const named = str(meta.engine_name) || str(meta.engineName);
+  const identified = backend && backend !== "unknown" ? backend : null;
+  return {
+    backend,
+    engineVersion: identified ? version : null,
+    engine: engineLabel(identified, version) || named || engineLabel(backend, null),
+  };
+}
+
+/**
+ * A probe taken as the run finished fills in the version the tool did not record.
+ * An unidentified backend is left unidentified: the probe is whatever is serving now.
+ * @param {ReturnType<typeof engineFields> | null} summary
+ * @param {{ backend?: string | null, engineVersion?: string | null, gitCommit?: string | null } | null} record
+ */
+export function applyProbedEngine(summary, record) {
+  if (!summary || !record) return summary;
+  if (!summary.backend || summary.backend === "unknown") return summary;
+  const version = str(record.engineVersion) || str(record.gitCommit);
+  if (!version) return summary;
+  summary.engineVersion = version;
+  summary.engine = engineLabel(summary.backend, version) || summary.engine;
+  return summary;
+}
 
 /** Headline numbers from a result envelope, tolerant of fields the tool may add or omit. */
 export function summarizeResult(result) {
@@ -109,6 +145,7 @@ export function summarizeResult(result) {
     counts[st === "pass" || st === "partial" || st === "fail" ? st : "other"] += 1;
   }
   const config = result.config && typeof result.config === "object" ? result.config : {};
+  const engine = engineFields(result);
   return {
     finalScore: num(result.final_score) ?? num(scores.final_score),
     rating: typeof result.rating === "string" ? result.rating : null,
@@ -118,7 +155,9 @@ export function summarizeResult(result) {
     safetyWarnings: Array.isArray(result.safety_warnings) ? result.safety_warnings.length : 0,
     toolRunId: typeof result.run_id === "string" ? result.run_id : null,
     model: typeof config.model === "string" ? config.model : null,
-    backend: typeof config.backend === "string" ? config.backend : null,
+    backend: engine.backend,
+    engine: engine.engine,
+    engineVersion: engine.engineVersion,
     counts: results.length ? counts : null,
     toolVersion: typeof result.tool_eval_bench_version === "string" ? result.tool_eval_bench_version : null,
   };
@@ -130,15 +169,22 @@ export function summarizeResult(result) {
  * JSONL events, and the run index + cached results in the store.
  */
 export class ToolEvalManager {
-  constructor({ store, spawnProcess = defaultSpawn, onEvent = () => {}, now = Date.now }) {
+  constructor({ store, spawnProcess = defaultSpawn, onEvent = () => {}, now = Date.now, describeEngine = null, openTunnel = openSshLlmTunnel }) {
     this.store = store;
     this.spawnProcess = spawnProcess;
     this.onEvent = onEvent;
     this.now = now;
+    this.openTunnel = openTunnel;
+    /** @type {((spark: object, run: object) => Promise<object | null>) | null} */
+    this.describeEngine = typeof describeEngine === "function" ? describeEngine : null;
     /** @type {Map<string, object>} sparkId -> latest job */
     this.jobs = new Map();
     /** @type {Map<string, Promise<any>>} in-flight Spark calls (status, result capture) */
     this._inflight = new Map();
+    /** @type {Map<string, { remotePort: number, host: string, port: number, close: () => void }>} */
+    this.uiTunnels = new Map();
+    /** @type {Map<string, { ok: true, host: string, port: number, token: string }>} */
+    this.uiReady = new Map();
   }
 
   summary(job) {
@@ -301,6 +347,45 @@ export class ToolEvalManager {
       upToDate: installedCommit ? latest.startsWith(installedCommit) : null,
       error: null,
     };
+  }
+
+  /**
+   * Make sure the workbench is listening in the tool's work directory, and return a loopback
+   * address on this machine (an SSH tunnel when the Spark is remote).
+   * @returns {Promise<{ ok: true, host: string, port: number, token: string } | { ok: false, error: string }>}
+   */
+  ensureUi(spark, { fresh = false } = {}) {
+    if (fresh) this.uiReady.delete(spark.id);
+    const cached = this.uiReady.get(spark.id);
+    if (cached) return Promise.resolve(cached);
+    return this._once(`ui:${spark.id}`, async () => {
+      const result = await this._ensureUi(spark);
+      if (result.ok) this.uiReady.set(spark.id, result);
+      return result;
+    });
+  }
+
+  async _ensureUi(spark) {
+    const res = await this.runOnce(spark, buildEnsureUiProgram(), { timeoutMs: 40_000, stdoutOnly: true });
+    const ready = parseUiReady(res.output);
+    if (!res.ok || !ready.ok) return { ok: false, error: ready.error || res.error || "The Tool Eval Bench UI did not start" };
+    try {
+      const endpoint = await this._uiEndpoint(spark, ready.port);
+      return { ok: true, host: endpoint.host, port: endpoint.port, token: ready.token };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "Could not reach the Tool Eval Bench UI" };
+    }
+  }
+
+  async _uiEndpoint(spark, remotePort) {
+    if (spark.isLocal) return { host: "127.0.0.1", port: remotePort, remotePort, close() {} };
+    const existing = this.uiTunnels.get(spark.id);
+    if (existing && existing.remotePort === remotePort) return existing;
+    existing?.close();
+    const tunnel = await this.openTunnel(spark, remotePort);
+    const rec = { host: tunnel.host, port: tunnel.port, remotePort, close: tunnel.close };
+    this.uiTunnels.set(spark.id, rec);
+    return rec;
   }
 
   /** `--probe` / `--dry-run` / any non-run tool call, synchronous. */
@@ -601,7 +686,16 @@ export class ToolEvalManager {
     // The run may have been deleted while the file was being read: do not resurrect its cache.
     if (!this.store.get(runId)) return { ok: false, reason: "deleted" };
     if (!this.store.saveResult(runId, text)) return { ok: false, reason: "deleted" };
-    this.store.update(runId, { resultCached: true, summary: summarizeResult(parsed) });
+    const summary = summarizeResult(parsed);
+    const run = this.store.get(runId);
+    if (summary && run && summary.backend && summary.backend !== "unknown" && !summary.engineVersion && this.describeEngine) {
+      try {
+        applyProbedEngine(summary, await this.describeEngine(spark, run));
+      } catch {
+        /* the name from the result still stands */
+      }
+    }
+    this.store.update(runId, { resultCached: true, summary });
     return { ok: true };
   }
 
@@ -658,11 +752,17 @@ export class ToolEvalManager {
         this._killGroup(job.child);
       }
     }
+    for (const tunnel of this.uiTunnels.values()) tunnel.close();
+    this.uiTunnels.clear();
+    this.uiReady.clear();
   }
 
   removeSpark(sparkId) {
     this.cancelWatch(sparkId);
     this.jobs.delete(sparkId);
+    this.uiTunnels.get(sparkId)?.close();
+    this.uiTunnels.delete(sparkId);
+    this.uiReady.delete(sparkId);
     this.store.removeSpark(sparkId);
   }
 }

@@ -21,6 +21,7 @@ export function useToolEvalSpecLabels(spec: ToolEvalSpec | null): ToolEvalSpec |
       "categories": { label: t("metadata.args.categories.label"), help: t("metadata.args.categories.help") },
       "hardmode": { label: t("metadata.args.hardmode.label"), help: t("metadata.args.hardmode.help") },
       "hardmode-only": { label: t("metadata.args.hardmode-only.label"), help: t("metadata.args.hardmode-only.help") },
+      "locale": { label: t("metadata.args.locale.label"), help: t("metadata.args.locale.help") },
       "variant-seed": { label: t("metadata.args.variant-seed.label"), help: t("metadata.args.variant-seed.help") },
       "scenario-pack": { label: t("metadata.args.scenario-pack.label"), help: t("metadata.args.scenario-pack.help") },
       "pack-only": { label: t("metadata.args.pack-only.label"), help: t("metadata.args.pack-only.help") },
@@ -89,8 +90,8 @@ export function useToolEvalSpecLabels(spec: ToolEvalSpec | null): ToolEvalSpec |
       "needle-only": { label: t("metadata.args.needle-only.label"), help: t("metadata.args.needle-only.help") },
       "needle-depths": { label: t("metadata.args.needle-depths.label"), help: t("metadata.args.needle-depths.help") },
       "needle-lengths": { label: t("metadata.args.needle-lengths.label"), help: t("metadata.args.needle-lengths.help") },
-      "decision": { label: t("metadata.args.decision.label"), help: t("metadata.args.decision.help") },
-      "decision-only": { label: t("metadata.args.decision-only.label"), help: t("metadata.args.decision-only.help") },
+      "decision-bench": { label: t("metadata.args.decision-bench.label"), help: t("metadata.args.decision-bench.help") },
+      "decision-bench-only": { label: t("metadata.args.decision-bench-only.label"), help: t("metadata.args.decision-bench-only.help") },
     };
     const groups: Record<string, { label: string; help: string }> = {
       "connection": { label: t("metadata.groups.connection.label"), help: t("metadata.groups.connection.help") },

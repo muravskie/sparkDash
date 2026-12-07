@@ -32,6 +32,7 @@ export function BenchPageShell({ type, spark, sparks, onSelectSpark, tools, pick
       case "quality": return { label: t("catalog.quality.label"), blurb: t("catalog.quality.blurb") };
       case "quality-compare": return { label: t("catalog.qualityCompare.label"), blurb: t("catalog.qualityCompare.blurb") };
       case "tool-eval": return { label: t("catalog.toolEval.label"), blurb: t("catalog.toolEval.blurb") };
+      case "tool-eval-ui": return { label: t("catalog.toolEvalUi.label"), blurb: t("catalog.toolEvalUi.blurb") };
       case "campaign": return { label: t("catalog.campaign.label"), blurb: t("catalog.campaign.blurb") };
       default: return null;
     }
@@ -40,6 +41,8 @@ export function BenchPageShell({ type, spark, sparks, onSelectSpark, tools, pick
     switch (b.id) {
       case "quality": return t("catalog.quality.tab");
       case "quality-compare": return t("catalog.qualityCompare.tab");
+      case "tool-eval": return t("catalog.toolEval.tab");
+      case "tool-eval-ui": return t("catalog.toolEvalUi.tab");
       default: return text(b)?.label ?? b.label;
     }
   };
@@ -58,7 +61,7 @@ export function BenchPageShell({ type, spark, sparks, onSelectSpark, tools, pick
         </div>
       </div>
       {subTabs.length > 1 ? (
-        <div className="bench-subtabs" role="group" aria-label={t("quality.subTabsAria")}>
+        <div className="bench-subtabs" role="group" aria-label={headerBench?.id === "tool-eval" ? t("catalog.toolEval.subTabs") : t("quality.subTabsAria")}>
           {subTabs.map((tab) => (
             <button
               key={tab.id}

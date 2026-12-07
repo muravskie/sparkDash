@@ -2736,6 +2736,9 @@ export interface ToolEvalRunSummary {
   toolRunId: string | null;
   model: string | null;
   backend: string | null;
+  /** Campaign-style engine label, such as "TensorFold 1.3.2". */
+  engine?: string | null;
+  engineVersion?: string | null;
   counts: { pass: number; partial: number; fail: number; other: number } | null;
   toolVersion: string | null;
 }

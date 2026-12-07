@@ -1910,3 +1910,20 @@
 .te-xspark__score {
   font-size: 18px;
 }
+
+.te-ui {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.te-ui__frame {
+  width: 100%;
+  height: calc(100vh - 240px);
+  min-height: 640px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+}

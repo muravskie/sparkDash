@@ -32,6 +32,10 @@ test("bearer authentication rejects a wrong token", () => {
     assert.equal(denied.ok, false);
     const allowed = authenticate({ headers: { authorization: "Bearer secret-token" }, query: {} });
     assert.equal(allowed.ok, true);
+    const ui = authenticate({ path: "/api/sparks/alpha/tool-eval/ui/", headers: { cookie: "sparkdash_teb=secret-token" }, query: {} });
+    assert.equal(ui.ok, true);
+    const notApi = authenticate({ path: "/api/sparks/alpha/tool-eval/runs", headers: { cookie: "sparkdash_teb=secret-token" }, query: {} });
+    assert.equal(notApi.ok, false);
   } finally {
     if (previous == null) delete process.env.SPARKDASH_TOKEN;
     else process.env.SPARKDASH_TOKEN = previous;

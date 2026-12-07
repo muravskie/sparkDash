@@ -129,7 +129,7 @@ export function ResultPanel({ sparkId, sparkName, type, run, lines, errorCode, v
       ) : null}
       {state.result != null && !state.loading ? (
         <>
-          {scenarios && tool ? <ToolResult data={tool} raw={state.result} /> : null}
+          {scenarios && tool ? <ToolResult data={{ ...tool, engine: run.summary?.engine || tool.engine }} raw={state.result} /> : null}
           {(!isToolType || !scenarios) && !(scenarios && isToolType) ? <GenericResult result={stripped} /> : null}
           {scenarios && isToolType && type === "context-pressure" ? <GenericResult result={stripped} compact /> : null}
         </>

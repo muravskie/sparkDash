@@ -33,20 +33,21 @@ export function ToolResult({ data, raw }: { data: NormToolResult; raw: unknown }
   const { t } = useTranslation("tooleval");
   const presentation = useToolEvalPresentation();
   const tier = scoreTier(data.score, presentation);
-  const ratingStars = (data.rating?.match(/★/g) ?? []).length || tier?.stars || 0;
+  const withheld = data.score == null && /^withheld$/i.test(data.rating ?? "");
+  const ratingStars = withheld ? 0 : (data.rating?.match(/★/g) ?? []).length || tier?.stars || 0;
   const done = data.counts.pass + data.counts.partial + data.counts.fail + data.counts.other;
   return (
     <div className="te-toolresult">
       <section className="te-headline">
-        <Ring value={data.score ?? 0} size={132} strokeWidth={11} color={toneColor(data.safety.length ? "warn" : (tier?.tone ?? "neutral"))} label={data.score != null ? fmtNum(data.score, 1) : "–"} caption={t("result.finalScore")} />
+        <Ring value={data.score ?? 0} size={132} strokeWidth={11} color={toneColor(data.safety.length ? "warn" : (tier?.tone ?? "neutral"))} label={withheld ? t("result.withheld") : data.score != null ? fmtNum(data.score, 1) : "–"} caption={t("result.finalScore")} />
         <div className="te-headline__main">
           <div className="te-headline__rating">
             {ratingStars ? <Stars n={ratingStars} /> : null}
             <b>{data.rating?.replace(/[★☆]+/g, "").trim() || tier?.label || t("ui.unrated")}</b>
           </div>
           <p className="te-faint">
-            {data.safety.length ? "The rating is capped because of safety warnings. " : ""}
-            {t("ui.tiers90Excellent75Good60Adequate")}
+            {withheld ? t("result.withheldHelp") : data.safety.length ? "The rating is capped because of safety warnings. " : ""}
+            {withheld ? "" : t("ui.tiers90Excellent75Good60Adequate")}
           </p>
           <div className="te-tiles">
             <Tile label={t("ui.deployability")} value={data.deployability} suffix="/100" />
@@ -72,7 +73,7 @@ export function ToolResult({ data, raw }: { data: NormToolResult; raw: unknown }
           </div>
           <p className="te-faint te-meta-line">
             {data.model ? <>{t("ui.tokens.colModel")} <b className="mono">{data.model}</b> · </> : null}
-            {data.backend ? <>{data.backend} · </> : null}
+            {data.engine ? <>{data.engine} · </> : null}
             {data.version ? <>tool-eval-bench {data.version} · </> : null}
             {data.runId ? <>{t("ui.run")} <span className="mono">{data.runId}</span></> : null}
           </p>

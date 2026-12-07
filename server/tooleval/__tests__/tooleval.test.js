@@ -8,7 +8,8 @@ import { buildToolEvalArgs, splitExtraArgs, validateBaseUrl } from "../argv.js";
 import { ARG_SPEC, publicSpec, specByName } from "../spec.js";
 import { ToolEvalManager, reduceProgress, emptyProgress, summarizeResult } from "../ToolEvalManager.js";
 import { ToolEvalStore, isValidRunId, newRunId } from "../ToolEvalStore.js";
-import { buildRunProgram, installCommandLine, secretsPayload } from "../commands.js";
+import { buildEnsureUiProgram, buildRunProgram, installCommandLine, parseUiReady, secretsPayload } from "../commands.js";
+import { rewriteSetCookie, rewriteUiBody, uiUpstreamPath } from "../uiProxy.js";
 import { installFakeTool } from "./fakeTool.js";
 
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
@@ -24,7 +25,7 @@ test("spec: every option has a flag, a group and a known kind; the public copy i
     seen.add(s.name);
   }
   assert.doesNotThrow(() => JSON.stringify(publicSpec()));
-  for (const must of ["short", "scenarios", "categories", "perf", "spec-bench", "context-pressure", "gsm8k-only", "needle-only", "decision-only", "trials", "system-prompt"]) {
+  for (const must of ["short", "scenarios", "categories", "perf", "spec-bench", "context-pressure", "gsm8k-only", "needle-only", "decision-bench-only", "locale", "trials", "system-prompt"]) {
     assert.ok(specByName(must), must);
   }
 });
@@ -146,7 +147,25 @@ test("commands: secrets are delivered as base64 on stdin, never inside the progr
   assert.ok(!payload.includes("NOT_ALLOWED") && !payload.includes("sk-SECRET"));
   const program = buildRunProgram({ runId: "te-20261007-100000-abcd", argvB64: Buffer.from("--short\0").toString("base64"), displayLine: "tool-eval-bench --short" });
   assert.ok(!program.includes("sk-SECRET"));
-  assert.equal(installCommandLine({ extras: ["perf", "bogus"] }), 'uv tool install --force "tool-eval-bench[perf] @ git+https://github.com/SeraphimSerapis/tool-eval-bench.git"');
+  assert.equal(installCommandLine({ extras: ["perf", "bogus"] }), 'uv tool install --force "tool-eval-bench[web,perf] @ git+https://github.com/SeraphimSerapis/tool-eval-bench.git@v3.2.0"');
+  assert.equal(installCommandLine({ upgrade: true }), 'uv tool install --force "tool-eval-bench[web] @ git+https://github.com/SeraphimSerapis/tool-eval-bench.git@v3.2.0"');
+  assert.deepEqual(parseUiReady("PORT=18765\nTOKEN=abc"), { ok: true, port: 18765, token: "abc" });
+  assert.equal(parseUiReady("ERROR=no web extra").ok, false);
+  const uiProgram = buildEnsureUiProgram();
+  const uiSource = Buffer.from(uiProgram.match(/printf %s '([^']+)'/)[1], "base64").toString();
+  assert.match(uiSource, /18765/);
+  assert.match(uiSource, /tool-eval-bench/);
+  assert.match(uiSource, /serve --serve-host/);
+  const prefix = "/api/sparks/alpha/tool-eval/ui";
+  assert.equal(uiUpstreamPath(`${prefix}/static/app.js`, prefix), "/static/app.js");
+  assert.equal(uiUpstreamPath(`${prefix}/../secret`, prefix), null);
+  assert.equal(
+    rewriteUiBody("application/javascript", Buffer.from('fetch("/api/schema"); h("a", { href: "/static/app.js" })'), prefix).toString(),
+    `fetch("${prefix}/api/schema"); h("a", { href: "${prefix}/static/app.js" })`
+  );
+  assert.deepEqual(rewriteSetCookie(["teb_session_ab=tok; HttpOnly; Path=/; SameSite=strict"], { prefix, secure: true }), [
+    "teb_session_ab=tok; HttpOnly; SameSite=strict; Path=/api/sparks/alpha/tool-eval/ui; Secure",
+  ]);
 });
 
 // ---- the whole pipeline against a fake tool, through real bash ----

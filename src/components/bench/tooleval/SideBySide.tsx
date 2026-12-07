@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useMemo, useState } from "react";
 import type { ToolEvalRun } from "../../../api/types";
 import { Tag } from "../../ui/Tag";
+import { Notice } from "./parts";
 import { fmtDate, fmtNum } from "./format";
 import { compareToolResults, deltaDigits } from "./compare";
 import type { NormToolResult, ScenarioStatus } from "./normalize";
@@ -91,6 +92,8 @@ export function SideBySide({
         </div>
         <RunHead side="B" run={runB} n={b} other={a} sparkName={sparkNameB} />
       </div>
+
+      {a.rubricVersion !== b.rubricVersion ? <Notice tone="warn">{t("ui.rubricMismatch")}</Notice> : null}
 
       <h3>{t("ui.metrics")}</h3>
       <div className="te-sbs__metrics">
