@@ -9,6 +9,9 @@ Format: version sections are listed newest first.
 
 ## [Unreleased]
 
+### Fixed
+- **MATH-500 scoring no longer fails a correct answer for its LaTeX dialect (scoring v5).** `Answer: \(6+9i\)` was read as `\`, because the trailing-working strip treated `\(` as a parenthetical; compact matrix `\\` did not match the reference `\\ `; and `(12,102)` was collapsed to `(12102)` as if the comma were a thousands separator. Saved runs keep their stored replies, so MATH rows can be rescored without re-running the model. Other categories are unchanged.
+
 ## [2.91.0] — 2026-11-22
 
 ### Changed

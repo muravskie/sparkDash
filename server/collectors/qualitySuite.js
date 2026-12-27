@@ -41,8 +41,10 @@ export const SUITE_VERSION = 2;
  *   4: graded scorers (suite v2): arithmetic counts the correct 'Step n: <value>' lines, tracking
  *      reads every person's total from 'Answer: Ana=<n>, …'; reasoning answers are any two numbers;
  *      a restated instruction ('Answer: <final number>') is not read as an answer line
+ *   5: MATH reads \\(…\\) / \\[…\\] wrappers, keeps matrix \\\\ row breaks, and treats a thousands
+ *      comma as part of a number only outside (), [] and {}; (12,102) is no longer read as 12102
  */
-export const SCORING_VERSION = 4;
+export const SCORING_VERSION = 5;
 /** Fixed `seed` field sent with every request (servers that honour it stay reproducible). */
 export const REQUEST_SEED = 1234;
 
@@ -1138,10 +1140,26 @@ const SINGLE_FULL = new RegExp(
 const PAIR_FULL = new RegExp(String.raw`^${WRAP}(${NUM_TOKEN})${WRAP},${WRAP}(${NUM_TOKEN})${WRAP}\.?${WRAP}$`);
 
 /**
+ * Drop inline/display math delimiters so `\\(6+9i\\)` and `\\[6+9i\\]` read as `6+9i`.
+ * Must run before the trailing-parenthetical strip: otherwise `\\(6+9i\\)` is eaten as
+ * working and only `\\` remains.
+ * @param {string} s
+ */
+export function unwrapTexDelimiters(s) {
+  let r = String(s ?? "");
+  for (let i = 0; i < 6; i++) {
+    const next = r.replace(/\\\(([\s\S]*?)\\\)/g, "$1").replace(/\\\[([\s\S]*?)\\\]/g, "$1");
+    if (next === r) break;
+    r = next;
+  }
+  return r;
+}
+
+/**
  * Make an answer remainder readable by the strict matchers without loosening them: LaTeX
- * wrappers (`\\boxed{540}`, `\\text{540}`, `$…$`), a Unicode minus, a lead-in such as "the final
- * number is", and a trailing working in parentheses ("540 (3*3*60)", "540 (meters)"). A
- * parenthetical that could be a second answer or a hedge ("(541)", "(or 541)") is kept, so it
+ * wrappers (`\\boxed{540}`, `\\text{540}`, `$…$`, `\\(…\\)`), a Unicode minus, a lead-in such as
+ * "the final number is", and a trailing working in parentheses ("540 (3*3*60)", "540 (meters)").
+ * A parenthetical that could be a second answer or a hedge ("(541)", "(or 541)") is kept, so it
  * still fails.
  */
 export function normalizeAnswerRemainder(rest, { paren: dropParen = true } = {}) {
@@ -1152,6 +1170,7 @@ export function normalizeAnswerRemainder(rest, { paren: dropParen = true } = {})
     r = next;
   }
   r = r.replace(/\$+/g, " ").replace(/[\u2212\u2013]/g, "-");
+  r = unwrapTexDelimiters(r);
   r = r.replace(/^[\s*_`]*(?:the\s+)?(?:final\s+)?(?:number|answer|result|total|value)\s+(?:is|=)\s*/i, "");
   const paren = dropParen ? r.match(/\s*\(([^()]*)\)[\s*_`.]*$/) : null;
   if (
@@ -1374,14 +1393,53 @@ export function parseMmluAnswer(text) {
   return option ? option[1] : null;
 }
 
+/** Placeholder that keeps a matrix `\\\\` from being split by the thin-space stripper. */
+const MATH_ROW_BREAK = "\uE000";
+
 /**
- * MATH answers in one canonical form: \boxed, $, \left/\right, \text, spaces, degree and percent
- * signs and a trailing period go; \dfrac/\tfrac become \frac and a simple \frac{a}{b} becomes a/b;
- * thousands commas inside a number go; a leading "x =" goes. Two numbers (plain or a/b) compare by value.
+ * Drop thousands commas (`1,000`, `32,348`) and leave tuple/interval commas alone
+ * (`(12,102)`, `[1,000]`). A comma inside (), [] or {} is a separator, not a thousands mark.
+ * @param {string} s
+ */
+function stripThousandsCommas(s) {
+  let out = "";
+  let paren = 0;
+  let brack = 0;
+  let brace = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "(") paren += 1;
+    else if (c === ")" && paren) paren -= 1;
+    else if (c === "[") brack += 1;
+    else if (c === "]" && brack) brack -= 1;
+    else if (c === "{") brace += 1;
+    else if (c === "}" && brace) brace -= 1;
+    else if (
+      c === "," &&
+      paren === 0 &&
+      brack === 0 &&
+      brace === 0 &&
+      i > 0 &&
+      /\d/.test(s[i - 1]) &&
+      /^\d{3}(?!\d)/.test(s.slice(i + 1))
+    ) {
+      continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
+/**
+ * MATH answers in one canonical form: \boxed, $, \left/\right, \text, \(…\), spaces, degree and
+ * percent signs and a trailing period go; \dfrac/\tfrac become \frac and a simple \frac{a}{b}
+ * becomes a/b; thousands commas inside a number go; a leading "x =" goes. Matrix `\\\\` row
+ * breaks stay `\\\\` whether or not the reference wrote a space after them. Two numbers (plain
+ * or a/b) compare by value.
  * @param {string} s
  */
 export function normalizeMathAnswer(s) {
-  let r = String(s ?? "").trim();
+  let r = unwrapTexDelimiters(String(s ?? "").trim());
   // \boxed{…} and the text wrappers go, with balanced braces (\boxed{\frac{3}{4}} nests them).
   for (let i = 0; i < 6; i++) {
     const m = r.match(/\\(?:boxed|text|textbf|mathrm|mathbf|mbox)\s*\{/);
@@ -1397,11 +1455,16 @@ export function normalizeMathAnswer(s) {
     if (depth !== 0) break;
     r = r.slice(0, m.index) + r.slice(open, j - 1) + r.slice(j);
   }
-  r = r.replace(/\$/g, "").replace(/\\[dt]frac/g, "\\frac").replace(/\\left|\\right/g, "").replace(/\\[,;!: ]/g, "");
+  r = r.replace(/\$/g, "").replace(/\\[dt]frac/g, "\\frac").replace(/\\left|\\right/g, "");
+  // `\\\\[2pt]` is optional row spacing, not part of the value.
+  r = r.replace(/\\\\\[[^\]]*\]/g, "\\\\");
+  r = r.replace(/\\\\/g, MATH_ROW_BREAK);
+  r = r.replace(/\\[,;!:]/g, "").replace(/\\ /g, " ");
+  r = r.replace(new RegExp(MATH_ROW_BREAK, "g"), "\\\\");
   r = r.replace(/\^\{?\\circ\}?/g, "").replace(/\\%|%/g, "").replace(/\\(?:cdot|times)/g, "*");
   for (let i = 0; i < 3; i++) r = r.replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, (m, a, b) => (/^[\w.\\]+$/.test(a) && /^[\w.\\]+$/.test(b) ? `${a}/${b}` : m));
   r = r.replace(/\\frac(\d)(\d)/g, "$1/$2");
-  r = r.replace(/(\d),(?=\d{3}(?!\d))/g, "$1");
+  r = stripThousandsCommas(r);
   r = r.replace(/\s+/g, "");
   r = r.replace(/^[a-z]\s*=\s*/i, "").replace(/^[a-z]\\in/i, "").replace(/\.$/, "").replace(/^\((-?[\w./\\]+)\)$/, "$1");
   r = r.replace(/^\{(.*)\}$/, "$1");

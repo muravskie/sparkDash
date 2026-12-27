@@ -918,3 +918,34 @@ test("datasets (WP6): Platinum labels, MMLU-Pro letters to J, MATH-500 canonical
   assert.equal(scoreMath({ expected: "5" }, "The answer is 5").labeled, false);
   assert.equal(normalizeMathAnswer("\\boxed{(1, 2)}"), "(1,2)");
 });
+
+test("scoring v5: MATH reads \\(…\\) wrappers, matrix row breaks, and tuple commas", () => {
+  assert.ok(SCORING_VERSION >= 5);
+  assert.equal(normalizeAnswerRemainder("\\(6+9i\\)"), "6+9i");
+  assert.equal(scoreMath({ expected: "6+9i" }, "Working…\nAnswer: \\(6+9i\\)").ok, true);
+  assert.equal(scoreMath({ expected: "3\\sqrt{13}" }, "Answer: \\(3\\sqrt{13}\\)").ok, true);
+  assert.equal(scoreMath({ expected: "(-\\sqrt{3}, \\sqrt{3})" }, "Answer: \\((-\\sqrt{3},\\sqrt{3})\\)").ok, true);
+  assert.equal(scoreMath({ expected: "42" }, "Answer: \\(42\\)").ok, true);
+  assert.equal(
+    scoreMath(
+      { expected: "\\begin{pmatrix} -18 \\\\ -49 \\\\ 96 \\end{pmatrix}" },
+      "Answer: \\(\\begin{pmatrix}-18\\\\-49\\\\96\\end{pmatrix}\\)",
+    ).ok,
+    true,
+  );
+  assert.equal(
+    scoreMath(
+      { expected: "\\begin{pmatrix} 1/5 \\\\ -18/5 \\end{pmatrix}" },
+      "Answer: \\begin{pmatrix}\\frac{1}{5}\\\\[2pt]-\\frac{18}{5}\\end{pmatrix}",
+    ).ok,
+    true,
+  );
+  assert.equal(scoreMath({ expected: "(2,12) \\cup (12,102)" }, "Answer: (2, 12) \\cup (12, 102)").ok, true);
+  assert.equal(scoreMath({ expected: "(2,12) \\cup (12,102)" }, "Answer: (2,12)\\cup(12,102)").ok, true);
+  assert.equal(normalizeMathAnswer("(12,102)"), "(12,102)");
+  assert.equal(normalizeMathAnswer("1,000"), "1000");
+  assert.equal(normalizeMathAnswer("32,348"), "32348");
+  assert.equal(parseSingleAnswer("Answer: \\(540\\)"), 540);
+  assert.equal(parseSingleAnswer("Answer: 540 (3*3*60)"), 540);
+  assert.equal(scoreMath({ expected: "\\frac{3}{4}" }, "Answer: \\(\\frac{3}{5}\\)").ok, false);
+});
