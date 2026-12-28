@@ -99,6 +99,7 @@ export class Playground extends LightElement {
   @state() private declare copied: Message | null;
   @state() private declare sourceView: boolean;
   @state() private declare conversationCollapsed: boolean;
+  @state() private declare replayCollapsed: boolean;
   @state() private declare previewCounts: Record<string, number>;
   @state() private declare previewSelection: string;
   @state() private declare generationDefaults: GenerationDefaults | null;
@@ -165,6 +166,7 @@ export class Playground extends LightElement {
     this.copied = null;
     this.sourceView = false;
     this.conversationCollapsed = false;
+    this.replayCollapsed = true;
     this.previewCounts = {};
     this.previewSelection = '';
     this.generationDefaults = null;
@@ -248,6 +250,10 @@ export class Playground extends LightElement {
   private toggleConversationFromHeader(e: MouseEvent) {
     if ((e.target as Element).closest('button, select, input, textarea, a, label')) return;
     this.conversationCollapsed = !this.conversationCollapsed;
+  }
+  private toggleReplayFromHeader(e: MouseEvent) {
+    if ((e.target as Element).closest('button, select, input, textarea, a, label')) return;
+    this.replayCollapsed = !this.replayCollapsed;
   }
   private async loadGenerationDefaults() {
     this.defaultsRequest?.abort();
@@ -840,8 +846,8 @@ export class Playground extends LightElement {
     const selectedCount = runs.filter(run => this.selectedRunIds.includes(run.id)).length;
     const limit = this.replayLimit;
     const concurrency = Math.max(1, Math.min(this.replayConcurrency || limit, limit));
-    return html`<section class="panel replay-panel">
-      <div class="panel-heading replay-heading"><div><h2>Prompt runs</h2><span>${selectedCount} selected · up to ${concurrency} concurrent</span></div>
+    return html`<section class="panel replay-panel ${this.replayCollapsed ? 'collapsed' : ''}">
+      <div class="panel-heading replay-heading" @click=${this.toggleReplayFromHeader}><div><h2><button class="replay-toggle" aria-expanded=${!this.replayCollapsed} aria-controls="replay-body" @click=${() => {this.replayCollapsed = !this.replayCollapsed;}}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m4 2 4 4-4 4"/></svg>Prompt runs</button></h2><span>${selectedCount} selected · up to ${concurrency} concurrent</span></div>
         <div class="replay-controls">
           <label>Concurrency<select aria-label="Replay concurrency" .value=${String(concurrency)} ?disabled=${this.replayBusy} @change=${(event: Event) => {this.replayConcurrency = Number((event.target as HTMLSelectElement).value);}}>${Array.from({length: limit}, (_, index) => index + 1).map(value => html`<option value=${String(value)}>${value}${value === limit ? ' · engine limit' : ''}</option>`)}</select></label>
           <label>Start pattern<select aria-label="Replay start pattern" .value=${this.replayPacing} ?disabled=${this.replayBusy} @change=${(event: Event) => {this.replayPacing = (event.target as HTMLSelectElement).value as 'simultaneous' | 'staggered';}}><option value="simultaneous">Simultaneous</option><option value="staggered">Staggered</option></select></label>
@@ -850,6 +856,7 @@ export class Playground extends LightElement {
           ${this.replayBusy ? html`<button @click=${this.stopReplayBatch}>Stop batch</button>` : nothing}
         </div>
       </div>
+      <div id="replay-body" class="replay-body" ?hidden=${this.replayCollapsed}>
       ${this.replayNotice ? html`<p class="context-note" role="status">${this.replayNotice}</p>` : nothing}
       ${runs.length ? html`<div class="table-scroll replay-scroll"><table class="replay-table"><thead><tr><th scope="col">Select</th><th scope="col">Timestamp</th><th scope="col">User<br>prompt</th><th scope="col">System<br>prompt</th><th scope="col">Temp</th><th scope="col">Effort</th><th scope="col">Top P</th><th scope="col">Max<br>tokens</th><th scope="col">Time</th><th scope="col">Tokens</th><th scope="col">Latest<br>run</th></tr></thead><tbody>
         ${runs.map(run => {
@@ -882,6 +889,7 @@ export class Playground extends LightElement {
         })}
       </tbody></table></div>` : html`<div class="panel-empty">Prompts you send will appear here as fresh-request replay cases.</div>`}
       <p class="context-note replay-footnote">Each replay sends a fresh request with only the saved system and user prompts. Blank sampling values and model-default thinking remain omitted as they were in the original request. Staggering spaces starts evenly across the selected time window.${runs.some(run => run.source === 'conversation-history') ? ' Imported conversation prompts use the saved conversation settings and an approximate timestamp because older history did not retain per-turn settings or times.' : ''}</p>
+      </div>
     </section>`;
   }
   render() {

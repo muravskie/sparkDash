@@ -224,11 +224,16 @@
 .llm-playground .replay-prompt { max-width: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .llm-playground .replay-number { font: 10px var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .llm-playground .composer-actions button, .llm-playground .replay-controls button { font-size: 11px; }
-.llm-playground .conversation-toggle { display: inline-flex; align-items: center; gap: 7px; padding: 0; background: transparent; border: 0; border-radius: 2px; font: inherit; color: inherit; }
-.llm-playground .conversation-toggle svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; }
-.llm-playground .conversation-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.llm-playground .conversation-toggle,
+.llm-playground .replay-toggle { display: inline-flex; align-items: center; gap: 7px; padding: 0; background: transparent; border: 0; border-radius: 2px; font: inherit; color: inherit; }
+.llm-playground .conversation-toggle svg,
+.llm-playground .replay-toggle svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.llm-playground .conversation-toggle[aria-expanded="true"] svg,
+.llm-playground .replay-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 .llm-playground .conversation-body { display: flex; flex-direction: column; min-width: 0; }
-.llm-playground .chat-panel.collapsed > .panel-heading { border-bottom: 0; }
+.llm-playground .chat-panel.collapsed > .panel-heading,
+.llm-playground .replay-panel.collapsed > .panel-heading { border-bottom: 0; }
+.llm-playground .replay-panel > .panel-heading { cursor: pointer; }
 .llm-playground .replay-result { overflow: hidden; }
 .llm-playground .replay-status { font: 10px var(--font-mono); color: var(--ink-2); }
 .llm-playground .replay-latest { display: block; font: 10px var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

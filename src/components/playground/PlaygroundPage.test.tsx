@@ -51,6 +51,10 @@ describe("PlaygroundPage", () => {
     expect(text).toContain("Import JSON");
     expect(text).toContain("Save preset");
     expect(text).toContain("Prompt runs");
+    const replayToggle = container.querySelector(".replay-toggle") as HTMLButtonElement | null;
+    const replayBody = container.querySelector("#replay-body") as HTMLElement | null;
+    expect(replayToggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(replayBody?.hidden).toBe(true);
     expect(text).toContain("Engine default: 0.6");
     await vi.waitFor(() => {
       expect(container.querySelectorAll(".playground-performance .metric-card")).toHaveLength(2);
@@ -63,6 +67,36 @@ describe("PlaygroundPage", () => {
     expect(strip?.textContent).not.toContain("Mean time to first token");
     expect(strip?.querySelector(".overlay-view")).toBeTruthy();
     expect(strip?.querySelector("[aria-label='Playground time window']")).toBeTruthy();
+  });
+
+  it("keeps Prompt runs collapsed until the heading is opened", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => defaults,
+      }))
+    );
+    const { container } = render(<PlaygroundPage sparks={[makeSpark("a")]} />);
+    const page = container.querySelector("spark-playground") as Playground;
+    await vi.waitFor(() => {
+      expect(container.querySelector(".replay-toggle")).toBeTruthy();
+    });
+    const toggle = container.querySelector(".replay-toggle") as HTMLButtonElement;
+    const body = container.querySelector("#replay-body") as HTMLElement;
+    const heading = container.querySelector(".replay-heading") as HTMLElement;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(body.hidden).toBe(true);
+    expect(container.querySelector(".replay-panel")?.classList.contains("collapsed")).toBe(true);
+
+    await act(async () => { toggle.click(); await page.updateComplete; });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(body.hidden).toBe(false);
+    expect(container.textContent).toContain("Prompts you send will appear here as fresh-request replay cases.");
+
+    await act(async () => { heading.click(); await page.updateComplete; });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(body.hidden).toBe(true);
   });
 
   it("lists OpenCode Go models under Remote instead of a host", async () => {
