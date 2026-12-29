@@ -9,6 +9,11 @@ Format: version sections are listed newest first.
 
 ## [Unreleased]
 
+### Added
+- **Playground Prompt runs records Model and Engine, and selected rows can be deleted.** The table now shows those two columns between Timestamp and User prompt. New sends store the served model name and engine; older rows are filled from the saved request or the currently selected target when that data is still available. **Delete** after **Replay selected** removes the checked rows and keeps conversation-history imports from bringing them back.
+- **Playground reply status lines include the model and engine.** After a turn finishes, the statistics line names the served model and engine. Older saved replies are filled from the matching prompt run or the currently selected target when that data is still available.
+- **Playground Prompt runs show an attached filename as the user prompt.** A file-only send such as `2D_Genetic_algorithm.md` already titles the conversation picker; the Prompt runs table now uses that same title, including older rows whose typed prompt was empty.
+
 ### Fixed
 - **MATH-500 scoring no longer fails a correct answer for its LaTeX dialect (scoring v5).** `Answer: \(6+9i\)` was read as `\`, because the trailing-working strip treated `\(` as a parenthetical; compact matrix `\\` did not match the reference `\\ `; and `(12,102)` was collapsed to `(12102)` as if the comma were a thousands separator. Saved runs keep their stored replies, so MATH rows can be rescored without re-running the model. Other categories are unchanged.
 

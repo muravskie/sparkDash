@@ -1,10 +1,11 @@
+import {wireMessageContent} from './attachments';
 import {MAX_OUTPUT_TOKENS, type Message, type Setup} from './types';
 import {thinkingEnabled, type GenerationDefaults} from './generation-defaults';
 export function buildRequest(setup: Setup, messages: Message[], metadata: GenerationDefaults | null = null, engine: string | null = metadata?.engine ?? null) {
   if (messages.some(m => m.interrupted)) throw new Error('Discard the interrupted reply before continuing');
   const result: Record<string, unknown> = {
     messages: [...(setup.system ? [{role: 'system', content: setup.system}] : []), ...messages.map(m => ({
-      role: m.role, content: m.content,
+      role: m.role, content: wireMessageContent(m),
       ...(m.tool_calls?.length ? {tool_calls: m.tool_calls} : {}),
       ...(m.tool_call_id ? {tool_call_id: m.tool_call_id} : {})
     }))],

@@ -1,3 +1,4 @@
+import {messageFromParts} from './attachments';
 import {buildRequest} from './request';
 import {defaults, type Message, type Setup} from './types';
 
@@ -7,7 +8,7 @@ function object(value: unknown): value is Record<string, unknown> {
 
 /** Parse completely before replacing the current conversation. */
 export function importChatRequest(text: string): {setup: Setup; messages: Message[]; model?: string} {
-  if (new TextEncoder().encode(text).length > 8 * 1024 * 1024) throw new Error('Request exceeds 8 MiB');
+  if (new TextEncoder().encode(text).length > 100 * 1024 * 1024) throw new Error('Request exceeds 100 MiB');
   let parsed: unknown;
   try {parsed = JSON.parse(text);} catch {throw new Error('Invalid JSON. Check closing brackets and trailing commas.');}
   const body = Array.isArray(parsed) ? {messages: parsed} : parsed;
@@ -23,8 +24,12 @@ export function importChatRequest(text: string): {setup: Setup; messages: Messag
     const label = `Message ${index + 1}`;
     if (!object(value) || !['system', 'user', 'assistant', 'tool'].includes(String(value.role))) throw new Error(`${label}: unsupported role`);
     if (Object.keys(value).some(k => !['role', 'content', 'tool_calls', 'tool_call_id'].includes(k))) throw new Error(`${label}: unsupported field`);
-    if (typeof value.content !== 'string' && !(value.content === null && value.role === 'assistant')) throw new Error(`${label}: content must be text`);
-    const message: Message = {role: value.role as Message['role'], content: value.content as string || ''};
+    let content = '';
+    let attachments: Message['attachments'];
+    if (typeof value.content === 'string' || (value.content === null && value.role === 'assistant')) content = value.content as string || '';
+    else if (Array.isArray(value.content)) ({content, attachments} = messageFromParts(value.content, label));
+    else throw new Error(`${label}: content must be text or a list of text, image, and file parts`);
+    const message: Message = {role: value.role as Message['role'], content, ...(attachments?.length ? {attachments} : {})};
     if (value.role === 'tool') {
       if (typeof value.tool_call_id !== 'string' || !pending.delete(value.tool_call_id)) throw new Error(`${label}: tool result must match an outstanding call`);
       message.tool_call_id = value.tool_call_id;

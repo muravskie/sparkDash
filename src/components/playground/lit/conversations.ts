@@ -1,8 +1,10 @@
+import {validAttachments} from './attachments';
+import {validFailure} from './failure';
 import {defaults, type Message, type Setup} from './types';
 
 export const HISTORY_KEY = 'llm-dashboard-conversations-v1';
 export const MAX_CONVERSATIONS = 30;
-export const MAX_HISTORY_BYTES = 2_000_000;
+export const MAX_HISTORY_BYTES = 4_500_000;
 export interface Conversation {id: string; modelId: string; title: string; createdAt: number; updatedAt: number; messages: Message[]; setup: Setup}
 export function newConversation(modelId: string, setup: Setup): Conversation {
   const now = Date.now();
@@ -15,7 +17,7 @@ export function parseConversations(raw: string | null): Conversation[] {
   if (!Array.isArray(records)) throw new Error('Invalid conversation history');
   return records.slice(0, MAX_CONVERSATIONS).filter(c =>
     typeof c?.id === 'string' && typeof c?.modelId === 'string' && typeof c?.title === 'string' && Number.isFinite(c?.createdAt) && Number.isFinite(c?.updatedAt) &&
-    Array.isArray(c.messages) && c.messages.every((m: Message) => ['system', 'user', 'assistant', 'tool'].includes(m?.role) && typeof m.content === 'string' && (m.reasoning == null || typeof m.reasoning === 'string') &&
+    Array.isArray(c.messages) && c.messages.every((m: Message) => ['system', 'user', 'assistant', 'tool'].includes(m?.role) && typeof m.content === 'string' && validAttachments(m.attachments) && validFailure(m.failure) && (m.reasoning == null || typeof m.reasoning === 'string') &&
       (m.tool_calls == null || Array.isArray(m.tool_calls) && m.tool_calls.every(t => typeof t?.id === 'string' && t.type === 'function' && typeof t.function?.name === 'string' && typeof t.function?.arguments === 'string'))) &&
     c.setup && ['system', 'temperature', 'top_p', 'max_tokens', 'thinking', 'tools'].every(key => typeof c.setup[key] === 'string') &&
     ['reasoning_effort', 'presence_penalty', 'thinking_budget'].every(key => c.setup[key] == null || typeof c.setup[key] === 'string')
@@ -33,6 +35,27 @@ export function boundedConversations(records: Conversation[], activeId: string):
     kept.splice(oldestOther, 1);
   }
   return kept;
+}
+
+function optionalText(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+export interface TurnIdentity {
+  modelName?: string | null;
+  engine?: string | null;
+}
+
+/** Fill missing model and engine on a saved assistant reply. */
+export function backfillTurnIdentity(message: Message, identity: TurnIdentity | null): Message {
+  if (message.role !== 'assistant') return message;
+  const modelName = optionalText(message.modelName) || optionalText(identity?.modelName);
+  const engine = optionalText(message.engine) || optionalText(identity?.engine);
+  if (modelName === message.modelName && engine === message.engine) return message;
+  const next = {...message};
+  if (modelName) next.modelName = modelName; else delete next.modelName;
+  if (engine) next.engine = engine; else delete next.engine;
+  return next;
 }
 
 export function conversationTimestamp(at: number): string {

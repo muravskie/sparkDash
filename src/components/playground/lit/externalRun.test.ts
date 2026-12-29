@@ -74,6 +74,18 @@ describe("provider stream status", () => {
     expect(host.textContent).toContain("End of turn");
     expect(host.textContent).toContain("≈ 4 prompt");
     expect(host.textContent).not.toContain("Token limit");
+
+    render(renderTurnStatus({
+      role: "assistant",
+      content: "done",
+      finish: "stop",
+      modelName: "Fixture Model",
+      engine: "vllm",
+      usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+      stats: { elapsed_ms: 1000, ttft_ms: 100, thinking_tokens: null, answer_tokens: null, prefill_tps: 40, generation_tps: 10, ttft_source: "browser", prefill_source: "estimate", generation_source: "estimate" },
+    }), host);
+    const items = [...host.querySelectorAll(".usage-item")].map((item) => item.textContent);
+    expect(items.slice(0, 3)).toEqual(["End of turn", "Fixture Model", "vLLM"]);
   });
 
   it("still parses a blank-line framed event", () => {
@@ -120,6 +132,8 @@ describe("external playground charts", () => {
     await vi.waitFor(() => expect(page.textContent).toContain("Token limit reached"));
     expect(page.textContent).toContain("20 prompt");
     expect(page.textContent).toContain("16 completion");
+    expect(page.querySelector(".usage")?.textContent).toContain("GLM");
+    expect(page.querySelector(".usage")?.textContent).toContain("opencode-go");
     expect(page.textContent).toContain("14 thinking");
     expect(page.textContent).toMatch(/\$0\.00|\$/);
     const generation = page.querySelector(".playground-performance .metric-card .metric-number strong");

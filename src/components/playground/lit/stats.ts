@@ -1,4 +1,5 @@
 import {html} from 'lit';
+import {backendLabel} from '../../../shared/llmBackends.js';
 import {formatUsd} from '../providerCost';
 import type {ChatChunk, TurnState} from './stream';
 import type {ChatUsage, Message, TurnStats} from './types';
@@ -112,13 +113,22 @@ function seconds(value: unknown) {const ms = nonnegative(value); return ms == nu
 function ttft(value: unknown) {const ms = nonnegative(value); return ms == null ? '—' : ms < 1000 ? `${ms.toLocaleString(undefined, {maximumFractionDigits: 0})} ms` : seconds(ms);}
 function rate(value: unknown) {const n = nonnegative(value); return n == null ? '—' : `${n.toLocaleString(undefined, {maximumFractionDigits: n < 1 ? 3 : 1})} tok/s`;}
 
-export function renderLiveStatus(stats: LiveTurnStats | null, running: boolean) {
+export function liveStatusFields(stats: LiveTurnStats | null): { elapsed: string; ttft: string; generated: string } {
   const elapsed = Math.floor((stats?.elapsed_ms ?? 0) / 100);
   const stopwatch = `${Math.floor(elapsed / 600)}:${String(Math.floor(elapsed / 10) % 60).padStart(2, '0')}.${elapsed % 10}`;
+  return {
+    elapsed: stopwatch,
+    ttft: `TTFT ${ttft(stats?.ttft_ms)}`,
+    generated: `Generated ${stats?.estimated ? '≈ ' : ''}${count(stats ? stats.generated_tokens : 0)}`,
+  };
+}
+
+export function renderLiveStatus(stats: LiveTurnStats | null, running: boolean) {
+  const fields = liveStatusFields(stats);
   return html`<span class="live-generation-stats" aria-label="Generation progress">
-    <span role=${running ? 'timer' : 'status'} aria-live="off" title="Elapsed time for this request, including waiting">${stopwatch}</span>
-    <span title="Time to first reasoning, answer, or tool output; engine timing is used after completion when available">TTFT ${ttft(stats?.ttft_ms)}</span>
-    <span title=${stats?.estimated ? 'Estimated from generated text, including reasoning and tool output. Exact engine usage replaces this estimate when reported.' : 'Generated tokens reported by the engine, including thinking and answer'}>Generated ${stats?.estimated ? '≈ ' : ''}${count(stats ? stats.generated_tokens : 0)}</span>
+    <span role=${running ? 'timer' : 'status'} aria-live="off" title="Elapsed time for this request, including waiting">${fields.elapsed}</span>
+    <span title="Time to first reasoning, answer, or tool output; engine timing is used after completion when available">${fields.ttft}</span>
+    <span title=${stats?.estimated ? 'Estimated from generated text, including reasoning and tool output. Exact engine usage replaces this estimate when reported.' : 'Generated tokens reported by the engine, including thinking and answer'}>${fields.generated}</span>
   </span>`;
 }
 
@@ -146,6 +156,9 @@ export function stopReason(message: Message): {text: string; warning: boolean; t
       title: 'The provider stopped because the reply used the requested output limit.',
     };
   }
+  if (message.failure) return {
+    text: message.failure.title, warning: true, title: message.failure.detail,
+  };
   if (message.finish === 'interrupted' || message.interrupted) return {
     text: 'Interrupted', warning: false, title: 'This reply was stopped before the provider finished it.',
   };
@@ -184,6 +197,10 @@ export function renderTurnStatus(message: Message) {
   const reason = stopReason(message);
   const items: [string, string][] = [];
   if (reason && !reason.warning) items.push([reason.text, reason.title]);
+  const modelName = typeof message.modelName === 'string' ? message.modelName.trim() : '';
+  const engine = backendLabel(typeof message.engine === 'string' ? message.engine : null);
+  if (modelName) items.push([modelName, 'Model that served this reply.']);
+  if (engine) items.push([engine, 'Engine that served this reply.']);
   items.push(
     [`${count(usage?.prompt_tokens, estimated)} prompt`, reported],
     [`${count(usage?.completion_tokens, estimated)} completion`, `${reported}${cap}`],

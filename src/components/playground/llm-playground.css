@@ -105,6 +105,12 @@
 .llm-playground .context-note { margin: 16px 22px; font-size: 11px; color: var(--ink-2); line-height: 1.7; }
 .llm-playground .notice { padding: 14px 18px; border: 1px solid rgba(201, 133, 0, .3); color: var(--warn-ink); background: rgba(201, 133, 0, .055); border-radius: 7px; font-size: 12px; margin: 0 0 22px; }
 .llm-playground .notice.error { color: var(--err); border-color: var(--err); }
+.llm-playground .request-failure { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--err); border-radius: 7px; background: rgba(230, 103, 103, .08); }
+.llm-playground .request-failure strong { display: block; color: var(--err); font-size: 13px; margin-bottom: 6px; }
+.llm-playground .request-failure p { margin: 0 0 8px; font-size: 12px; line-height: 1.6; }
+.llm-playground .request-failure p:last-child { margin-bottom: 0; }
+.llm-playground .request-failure-detail { color: var(--ink-2); font: 11px/1.6 var(--font-mono); overflow-wrap: anywhere; }
+.llm-playground .request-failure-detail span { display: inline-block; min-width: 52px; color: var(--ink-3); text-transform: uppercase; letter-spacing: .6px; font-size: 10px; }
 .llm-playground table { width: 100%; border-collapse: collapse; text-align: left; font-size: 12px; }
 .llm-playground .table-scroll { overflow-x: auto; }
 .llm-playground th { color: var(--ink-2); font-weight: 500; font-size: 10px; text-transform: uppercase; letter-spacing: .8px; }
@@ -135,6 +141,7 @@
 .llm-playground .message-role { text-transform: uppercase; font: 10px var(--font-mono); color: var(--ink-2); letter-spacing: 1px; margin-bottom: 10px; }
 .llm-playground .message-content { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.8; }
 .llm-playground .reasoning { margin-bottom: 12px; color: var(--ink-2); }
+.llm-playground .reasoning:has(pre.reasoning-live:empty) { display: none; }
 .llm-playground summary { cursor: pointer; font-size: 12px; }
 .llm-playground .reasoning pre, .llm-playground .tool-call pre { padding: 10px 0; font-size: 11px; }
 .llm-playground .tool-call { margin-top: 12px; padding: 12px; background: var(--bg-3); border-radius: 5px; }
@@ -143,7 +150,16 @@
 .llm-playground .chat-empty { min-height: 290px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--ink-2); font-size: 14px; }
 .llm-playground .chat-empty span { font-size: 11px; text-align: center; }
 .llm-playground .composer { padding: 18px 22px; margin-top: auto; border-top: 1px solid var(--rule); }
+.llm-playground .composer.dragging { outline: 2px dashed var(--cobalt); outline-offset: -8px; }
 .llm-playground .composer-actions { margin-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.llm-playground .composer-buttons { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.llm-playground .file-input { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+.llm-playground .composer-files, .llm-playground .message-attachments { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; }
+.llm-playground .composer-files li, .llm-playground .message-attachments li { display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 6px 8px; background: var(--bg-3); border: 1px solid var(--rule); border-radius: 6px; font-size: 12px; }
+.llm-playground .composer-files img, .llm-playground .message-attachments img { width: 48px; height: 48px; object-fit: cover; border-radius: 4px; background: var(--bg-inset); }
+.llm-playground .composer-files span, .llm-playground .message-attachments span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.llm-playground .file-size { margin-left: 6px; color: var(--ink-3); font: 10px var(--font-mono); }
+.llm-playground .composer-files button { font-size: 11px; }
 .llm-playground .composer-actions > span { font-size: 10px; color: var(--ink-2); }
 .llm-playground .chat-settings fieldset { border: 0; padding: 20px; margin: 0; display: flex; flex-direction: column; gap: 18px; min-inline-size: 0; }
 .llm-playground .chat-settings label, .llm-playground .tool-results label { display: flex; flex-direction: column; gap: 8px; font-size: 11px; color: var(--ink-2); }
@@ -204,24 +220,28 @@
 .llm-playground .replay-controls input,
 .bp .llm-playground .replay-controls input { width: 76px; }
 .llm-playground .replay-scroll { max-height: 520px; }
-.llm-playground .replay-table { min-width: 1380px; table-layout: fixed; font-size: 11px; }
+.llm-playground .replay-table { min-width: 1640px; table-layout: fixed; font-size: 11px; }
 .llm-playground .replay-table :is(th, td) { padding: 10px 9px; }
 .llm-playground .replay-table th { white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
 .llm-playground .replay-table th:nth-child(1) { width: 56px; }
 .llm-playground .replay-table th:nth-child(2) { width: 132px; }
-.llm-playground .replay-table th:nth-child(3),
-.llm-playground .replay-table th:nth-child(4) { width: 17%; }
-.llm-playground .replay-table th:nth-child(5) { width: 64px; }
-.llm-playground .replay-table th:nth-child(6) { width: 108px; }
+.llm-playground .replay-table th:nth-child(3) { width: 140px; }
+.llm-playground .replay-table th:nth-child(4) { width: 100px; }
+.llm-playground .replay-table th:nth-child(5),
+.llm-playground .replay-table th:nth-child(6) { width: 17%; }
 .llm-playground .replay-table th:nth-child(7) { width: 64px; }
-.llm-playground .replay-table th:nth-child(8) { width: 88px; }
-.llm-playground .replay-table th:nth-child(9) { width: 100px; }
-.llm-playground .replay-table th:nth-child(10) { width: 106px; }
-.llm-playground .replay-table th:nth-child(11) { width: 190px; }
+.llm-playground .replay-table th:nth-child(8) { width: 108px; }
+.llm-playground .replay-table th:nth-child(9) { width: 64px; }
+.llm-playground .replay-table th:nth-child(10) { width: 88px; }
+.llm-playground .replay-table th:nth-child(11) { width: 100px; }
+.llm-playground .replay-table th:nth-child(12) { width: 106px; }
+.llm-playground .replay-table th:nth-child(13) { width: 190px; }
 .llm-playground .replay-table input[type=checkbox],
 .bp .llm-playground .replay-table input[type=checkbox] { width: 16px; height: 16px; padding: 0; accent-color: var(--cobalt); }
 .llm-playground .replay-time { white-space: nowrap; font: 10px var(--font-mono); color: var(--ink-2); }
-.llm-playground .replay-prompt { max-width: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.llm-playground .replay-prompt,
+.llm-playground .replay-model,
+.llm-playground .replay-engine { max-width: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .llm-playground .replay-number { font: 10px var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .llm-playground .composer-actions button, .llm-playground .replay-controls button { font-size: 11px; }
 .llm-playground .conversation-toggle,

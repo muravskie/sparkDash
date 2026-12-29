@@ -3,18 +3,22 @@ import {customElement, property, state} from 'lit/decorators.js';
 import {LightElement} from './base';
 import {ChatStreamReducer, readChatStream, type TurnState} from './stream';
 import type {Model} from './model';
-import {defaults, MAX_TOKEN_CHOICES, MAX_OUTPUT_TOKENS, MAX_RESPONSE_CHARS, normalizeSetup, type Message, type Setup, type ToolCall} from './types';
+import {attachmentPromptText, attachmentWithinLimits, formatAttachmentSize, messageTitle, messagesForHistory, readAttachment, redactRequest} from './attachments';
+import {asRequestFailure, describeRequestFailure, failureFromResponse, type RequestFailure} from './failure';
+import {defaults, MAX_TOKEN_CHOICES, MAX_OUTPUT_TOKENS, MAX_RESPONSE_CHARS, normalizeSetup, type Attachment, type Message, type Setup, type ToolCall} from './types';
 import {buildRequest} from './request';
 import {importChatRequest} from './import';
-import {conversationTimestamp, HISTORY_KEY, boundedConversations, newConversation, parseConversations, type Conversation} from './conversations';
-import {REPLAY_HISTORY_KEY, boundedReplayRuns, parseReplayRuns, replayConcurrencyLimit, type ReplayRun} from './replays';
+import {conversationTimestamp, HISTORY_KEY, backfillTurnIdentity, boundedConversations, newConversation, parseConversations, type Conversation} from './conversations';
+import {MAX_REPLAY_RUNS, REPLAY_DELETED_KEY, REPLAY_HISTORY_KEY, backfillReplayPrompt, backfillReplayRun, boundedDeletedReplays, boundedReplayRuns, historyReplay, parseDeletedReplays, parseReplayRuns, replayConcurrencyLimit, replayPromptLabel, replayTurnKey, type ReplayIdentity, type ReplayRun} from './replays';
+import {backendLabel} from '../../../shared/llmBackends.js';
 import {turnCostUsd} from '../providerCost';
-import {TurnClock, renderTurnStatus, renderLiveStatus, estimateTokenCount, type LiveTurnStats, hasStreamOutput, TOKEN_STALL_SECONDS} from './stats';
+import {TurnClock, renderTurnStatus, renderLiveStatus, liveStatusFields, estimateTokenCount, type LiveTurnStats, hasStreamOutput, TOKEN_STALL_SECONDS} from './stats';
 import {apiFetch, apiJson} from './api';
 import {defaultLabel, samplingDefault, thinkingEnabled, type GenerationDefaults} from './generation-defaults';
 import './answer-view';
 import type {AnswerView} from './answer-view';
 import {readProbeRing, recordProbeRing, type EngineProbe, type ProbeRow} from './metricsStrip';
+import {STREAM_YIELD_MS, appendText} from './streamPace';
 import './metricsStrip';
 
 function waitUntil(delayMs: number, signal: AbortSignal): Promise<void> {
@@ -84,6 +88,8 @@ export class Playground extends LightElement {
   @state() private declare messages: Message[];
   @state() private declare setup: Setup;
   @state() private declare draft: string;
+  @state() private declare attachments: Attachment[];
+  @state() private declare dragging: boolean;
   @state() private declare importOpen: boolean;
   @state() private declare importText: string;
   @state() private declare importError: string;
@@ -94,6 +100,11 @@ export class Playground extends LightElement {
   @state() private declare presets: {name: string; setup: Setup}[];
   @state() private declare presetName: string;
   @state() private declare lastRequest: Record<string, unknown> | null;
+  /** Pretty JSON of lastRequest. Computed when the request changes, not on every token paint. */
+  private lastRequestJson = '';
+  /** Characters of the live reply already appended into the page. */
+  private reasoningPainted = 0;
+  private toolPainted: number[] = [];
   @state() private declare conversations: Conversation[];
   @state() private declare activeId: string;
   @state() private declare copied: Message | null;
@@ -106,6 +117,10 @@ export class Playground extends LightElement {
   @state() private declare defaultsError: string;
   @state() private declare tokenWaitSeconds: number;
   @state() private declare liveStats: LiveTurnStats | null;
+  /** Live progress while streaming. Not a state field: updating it must not redraw the charts. */
+  private statusNow: LiveTurnStats | null = null;
+  /** Tool names already drawn. A new name needs one render; argument text is appended after that. */
+  private liveToolNames = '';
   /** Wall-clock start of the current or last reply's first content token. */
   @state() private declare generationFirstAt: number | null;
   /** Wall-clock end of that reply. Null while it is still streaming. */
@@ -133,6 +148,8 @@ export class Playground extends LightElement {
   private replayBatchController: AbortController | null = null;
   private replayControllers = new Set<AbortController>();
   private replayProgress = new Map<string, ReplayProgress>();
+  private deletedReplayIds = new Set<string>();
+  private deletedReplayTurns = new Set<string>();
   private replayTimer: ReturnType<typeof setInterval> | null = null;
   private follow = true;
 
@@ -151,6 +168,8 @@ export class Playground extends LightElement {
     this.messages = [];
     this.setup = defaults();
     this.draft = '';
+    this.attachments = [];
+    this.dragging = false;
     this.importOpen = false;
     this.importText = '';
     this.importError = '';
@@ -188,9 +207,19 @@ export class Playground extends LightElement {
   protected willUpdate(changed: PropertyValues) {
     if (changed.has('messages') && !this.conversationCollapsed) {
       const box = this.querySelector('.chat-messages');
-      this.follow = !box || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+      if (!box) this.follow = true;
+      else if (box.clientHeight > 0 || box.scrollHeight > 0) {
+        this.follow = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+      }
     }
     if (changed.has('probe') || changed.has('sparkId') || changed.has('llmPort') || changed.has('remoteHost') || changed.has('external') || changed.has('model')) this.syncProbe();
+    if (changed.has('model')) this.backfillSavedIdentity();
+  }
+  syncScrollOnShow() {
+    if (this.follow && !this.conversationCollapsed) {
+      const box = this.querySelector('.chat-messages');
+      if (box) box.scrollTop = box.scrollHeight;
+    }
   }
   private ringKey() {return this.external ? `provider:${this.model?.id || 'external'}` : this.sparkId + ':' + this.llmPort;}
   private lastExternalSampleAt = 0;
@@ -228,6 +257,12 @@ export class Playground extends LightElement {
     catch {this.notice = 'Saved conversations could not be loaded. New conversations can still be exported.';}
     try {this.replayRuns = parseReplayRuns(localStorage.getItem(REPLAY_HISTORY_KEY)); this.persistReplayRuns();}
     catch {this.replayNotice = 'Saved prompt runs could not be loaded.';}
+    this.backfillSavedIdentity();
+    try {
+      const deleted = parseDeletedReplays(localStorage.getItem(REPLAY_DELETED_KEY));
+      this.deletedReplayIds = new Set(deleted.ids);
+      this.deletedReplayTurns = new Set(deleted.turns);
+    } catch { /* a damaged delete list only risks restoring a removed prompt */ }
   }
   disconnectedCallback() {super.disconnectedCallback(); this.stopTokenWatch(); this.controller?.abort(); this.stopReplayBatch(); if (this.replayTimer) clearInterval(this.replayTimer); this.defaultsRequest?.abort(); if (this.copyTimer) clearTimeout(this.copyTimer);}
   protected updated(changed: PropertyValues) {
@@ -235,6 +270,8 @@ export class Playground extends LightElement {
     if ((changed.has('messages') || changed.has('conversationCollapsed') && !this.conversationCollapsed) && this.follow) {
       const box = this.querySelector('.chat-messages'); if (box) box.scrollTop = box.scrollHeight;
     }
+    this.paintLiveStream();
+    if (this.busy && this.statusNow) this.paintLiveStatus(this.statusNow);
     if (changed.has('model') && (changed.get('model') as Model | undefined)?.id !== this.model?.id) {
       this.stopReplayBatch(); this.selectedRunIds = []; this.replayConcurrency = 0;
       this.stopTokenWatch();
@@ -244,7 +281,7 @@ export class Playground extends LightElement {
       const conversation = this.conversations.find(c => c.id === previous) || this.conversations.filter(c => c.modelId === modelId).sort((a, b) => b.updatedAt - a.updatedAt)[0];
       this.notice = '';
       if (conversation) this.activate(conversation); else this.startConversation();
-      this.draft = ''; this.toolResults = {}; this.error = ''; this.lastRequest = null;
+      this.draft = ''; this.toolResults = {}; this.error = ''; this.rememberRequest(null);
     }
   }
   private toggleConversationFromHeader(e: MouseEvent) {
@@ -269,6 +306,7 @@ export class Playground extends LightElement {
       const data = await apiJson(this.defaultsUrl(), {signal: request.signal});
       if (this.defaultsRequest === request && this.model?.id === id && this.isConnected) {
         this.generationDefaults = data;
+        this.backfillSavedIdentity();
         this.importSavedPrompts(id, data);
       }
     } catch {
@@ -341,17 +379,103 @@ export class Playground extends LightElement {
   }
   private get visibleReplayRuns() {return this.replayRuns.filter(run => run.modelId === this.model?.id).sort((a, b) => b.at - a.at);}
   private get replayLimit() {return replayConcurrencyLimit(this.model?.id || '', this.generationDefaults?.engine || this.model?.engine);}
+  private replayIdentity(): ReplayIdentity | null {
+    if (!this.model?.id) return null;
+    return {modelId: this.model.id, modelName: this.model.name, engine: this.model.engine || this.generationDefaults?.engine || null};
+  }
+  private backfillReplayIdentity() {
+    const identity = this.replayIdentity();
+    if (!identity) return;
+    let changed = false;
+    const next = this.replayRuns.map(run => {
+      const filled = backfillReplayRun(run, identity);
+      if (filled !== run) changed = true;
+      return filled;
+    });
+    if (!changed) return;
+    this.replayRuns = next;
+    this.persistReplayRuns();
+  }
+  private replayUserMessage(run: ReplayRun): Message | undefined {
+    const conversation = this.conversations.find(item => item.id === run.conversationId);
+    if (!conversation) return undefined;
+    if (run.messageIndex != null) {
+      const message = conversation.messages[run.messageIndex];
+      if (message?.role === 'user') return message;
+    }
+    const matches = conversation.messages.filter(message => message.role === 'user' && message.content === run.user);
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+  private backfillReplayPrompts() {
+    let changed = false;
+    const next = this.replayRuns.map(run => {
+      const filled = backfillReplayPrompt(run, this.replayUserMessage(run));
+      if (filled !== run) changed = true;
+      return filled;
+    });
+    if (!changed) return;
+    this.replayRuns = next;
+    this.persistReplayRuns();
+  }
+  private precedingUserIndex(messages: Message[], index: number): number {
+    for (let cursor = index - 1; cursor >= 0; cursor--) if (messages[cursor].role === 'user') return cursor;
+    return -1;
+  }
+  private turnFallbackIdentity(conversation: Conversation, assistantIndex: number) {
+    const userIndex = this.precedingUserIndex(conversation.messages, assistantIndex);
+    const run = userIndex < 0 ? undefined
+      : this.replayRuns.find(item => item.conversationId === conversation.id && item.messageIndex === userIndex)
+        || (() => {
+          const matches = this.replayRuns.filter(item => item.conversationId === conversation.id && item.messageIndex == null && item.user === conversation.messages[userIndex].content);
+          return matches.length === 1 ? matches[0] : undefined;
+        })();
+    const sameTarget = conversation.modelId === this.model?.id;
+    return {
+      modelName: run?.modelName || (sameTarget ? this.model?.name : null) || null,
+      engine: run?.engine || (sameTarget ? this.model?.engine || this.generationDefaults?.engine : null) || null,
+    };
+  }
+  private backfillTurnIdentities() {
+    if (this.busy) return;
+    let changed = false;
+    const next = this.conversations.map(conversation => {
+      let conversationChanged = false;
+      const messages = conversation.messages.map((message, index) => {
+        if (message.role !== 'assistant') return message;
+        const filled = backfillTurnIdentity(message, this.turnFallbackIdentity(conversation, index));
+        if (filled !== message) conversationChanged = true;
+        return filled;
+      });
+      if (!conversationChanged) return conversation;
+      changed = true;
+      return {...conversation, messages};
+    });
+    if (!changed) return;
+    this.conversations = next;
+    const active = next.find(conversation => conversation.id === this.activeId);
+    if (active) this.messages = [...active.messages];
+    this.persist();
+  }
+  private backfillSavedIdentity() {
+    this.backfillReplayIdentity();
+    this.backfillReplayPrompts();
+    this.backfillTurnIdentities();
+  }
+  private replayPromptText(run: ReplayRun): string {
+    return replayPromptLabel(run, this.replayUserMessage(run));
+  }
   private importSavedPrompts(modelId: string, metadata: GenerationDefaults) {
+    const identity = this.replayIdentity();
     // Recover original-run measurements from the saved reply; never replace replay results.
     this.replayRuns = this.replayRuns.map(run => {
-      if (run.modelId !== modelId || run.lastReplayAt != null || run.durationMs != null) return run;
+      if (run.modelId !== modelId || run.lastReplayAt != null || run.durationMs != null) return backfillReplayRun(run, identity);
       const conversation = this.conversations.find(c => c.id === run.conversationId);
-      if (!conversation) return run;
+      if (!conversation) return backfillReplayRun(run, identity);
       const matches = conversation.messages.flatMap((m, index) => m.role === 'user' && m.content === run.user ? [index] : []);
       const index = run.messageIndex ?? (matches.length === 1 ? matches[0] : undefined);
-      if (index == null || !matches.includes(index)) return run;
+      if (index == null || !matches.includes(index)) return backfillReplayRun(run, identity);
       const reply = conversation.messages[index + 1];
-      return {...run, messageIndex: index, ...this.savedReplyMetrics(reply)};
+      return backfillReplayRun({...run, messageIndex: index, ...this.savedReplyMetrics(reply)}, identity);
     });
     const known = new Set(this.replayRuns.map(run => run.id));
     const imported: ReplayRun[] = [];
@@ -359,16 +483,16 @@ export class Playground extends LightElement {
       if (conversation.modelId !== modelId) continue;
       conversation.messages.forEach((message, index) => {
         const id = `history:${conversation.id}:${index}`;
-        if (message.role !== 'user' || known.has(id) || this.replayRuns.some(run => run.conversationId === conversation.id && run.messageIndex === index)) return;
+        if (message.role !== 'user' || known.has(id) || this.deletedReplayIds.has(id) || this.deletedReplayTurns.has(replayTurnKey(conversation.id, index)) || this.replayRuns.some(run => run.conversationId === conversation.id && run.messageIndex === index)) return;
         try {
           const setup = normalizeSetup(conversation.setup);
-          const request = buildRequest(setup, [{role: 'user', content: message.content}], metadata);
+          const request = buildRequest(setup, [{role: 'user', content: message.content, ...(message.attachments?.length ? {attachments: message.attachments} : {})}], metadata);
           const snapshot = replayThinkingSnapshot(setup, metadata, request);
-          imported.push({id, modelId, conversationId: conversation.id, at: conversation.updatedAt,
+          imported.push(backfillReplayPrompt(backfillReplayRun({id, modelId, conversationId: conversation.id, at: conversation.updatedAt,
             user: message.content, system: setup.system, temperature: setup.temperature.trim(), top_p: setup.top_p.trim(),
             max_tokens: Number(request.max_tokens), thinkingEnabled: snapshot.enabled, effortLabel: snapshot.effortLabel,
             request, status: 'ready', source: 'conversation-history', messageIndex: index,
-            ...this.savedReplyMetrics(conversation.messages[index + 1])});
+            ...this.savedReplyMetrics(conversation.messages[index + 1])}, identity), message));
           known.add(id);
         } catch { /* malformed historical settings remain in the conversation and are not replayable */ }
       });
@@ -377,6 +501,8 @@ export class Playground extends LightElement {
       this.replayRuns = boundedReplayRuns([...this.replayRuns, ...imported]);
     }
     this.persistReplayRuns();
+    this.backfillReplayPrompts();
+    this.backfillTurnIdentities();
   }
   private savedReplyMetrics(reply: Message | undefined): Partial<ReplayRun> {
     if (reply?.role !== 'assistant' || (!reply.stats && !reply.usage)) return {};
@@ -388,16 +514,21 @@ export class Playground extends LightElement {
       status: reply.interrupted ? 'cancelled' : reply.finish === 'error' ? 'failed' : 'completed'};
   }
   private persistReplayRuns() {
-    try {localStorage.setItem(REPLAY_HISTORY_KEY, JSON.stringify(boundedReplayRuns(this.replayRuns)));}
+    try {localStorage.setItem(REPLAY_HISTORY_KEY, JSON.stringify(boundedReplayRuns(this.replayRuns.map(historyReplay))));}
     catch {this.replayNotice = 'Prompt run history could not be saved; browser storage may be full.';}
   }
+  private persistDeletedReplays() {
+    try {localStorage.setItem(REPLAY_DELETED_KEY, JSON.stringify(boundedDeletedReplays(this.deletedReplayIds, this.deletedReplayTurns)));}
+    catch {this.replayNotice = 'Deleted prompt runs could not be saved; browser storage may be full.';}
+  }
   private rememberReplayRun(run: ReplayRun) {
-    const next = boundedReplayRuns([...this.replayRuns, run]);
-    if (!next.some(saved => saved.id === run.id)) {
+    const next = [...this.replayRuns, run].sort((a, b) => a.at - b.at).slice(-MAX_REPLAY_RUNS);
+    const kept = new Set(boundedReplayRuns(next.map(historyReplay)).map(saved => saved.id));
+    if (!kept.has(run.id)) {
       this.replayNotice = 'This prompt is too large to keep in replay history.';
       return;
     }
-    this.replayRuns = next;
+    this.replayRuns = next.filter(item => kept.has(item.id));
     this.persistReplayRuns();
   }
   private updateReplayRun(id: string, update: Partial<ReplayRun>, persist = true) {
@@ -410,6 +541,23 @@ export class Playground extends LightElement {
       : this.selectedRunIds.filter(selected => selected !== id);
   }
   private stopReplayBatch() {this.replayBatchController?.abort();}
+  private deleteSelected() {
+    if (this.replayBusy) return;
+    const selected = this.visibleReplayRuns.filter(run => this.selectedRunIds.includes(run.id));
+    if (!selected.length) return;
+    const ids = new Set(selected.map(run => run.id));
+    for (const run of selected) {
+      this.deletedReplayIds.add(run.id);
+      const conversation = this.conversations.find(item => item.id === run.conversationId);
+      const matches = conversation?.messages.flatMap((message, index) => message.role === 'user' && message.content === run.user ? [index] : []) ?? [];
+      const index = run.messageIndex ?? (matches.length === 1 ? matches[0] : undefined);
+      if (index != null) this.deletedReplayTurns.add(replayTurnKey(run.conversationId, index));
+    }
+    this.replayRuns = this.replayRuns.filter(run => !ids.has(run.id));
+    this.selectedRunIds = this.selectedRunIds.filter(id => !ids.has(id));
+    this.persistReplayRuns();
+    this.persistDeletedReplays();
+  }
   /** First content token replaces the histogram span. Later tokens in the same batch keep it open. */
   private noteGenerationOutput(startedAt = Date.now()) {
     if (!this.openGenerationSpan) return;
@@ -560,25 +708,141 @@ export class Playground extends LightElement {
     this.activeId = conversation.id; this.currentByModel.set(conversation.modelId, conversation.id);
     this.messages = [...conversation.messages]; this.setup = normalizeSetup(conversation.setup);
     this.notice = this.setup.max_tokens !== conversation.setup.max_tokens ? `Saved max tokens adjusted from ${conversation.setup.max_tokens} to ${this.setup.max_tokens}.` : '';
-    this.draft = ''; this.toolResults = {}; this.error = ''; this.lastRequest = null;
+    this.draft = ''; this.attachments = []; this.dragging = false; this.toolResults = {}; this.error = ''; this.rememberRequest(null);
     this.liveStats = null;
   }
   private startConversation() {
     const conversation = newConversation(this.model?.id || '', this.setup);
     this.conversations = [...this.conversations.filter(c => c.messages.length), conversation]; this.activate(conversation);
   }
+  /** Append only the new reasoning and tool-argument text. The nodes stay put across token paints. */
+  private paintLiveStream() {
+    if (!this.busy) {
+      this.reasoningPainted = 0;
+      this.toolPainted = [];
+      return;
+    }
+    const message = this.messages.at(-1);
+    if (message?.role !== 'assistant') return;
+    const reasoning = this.querySelector('pre.reasoning-live');
+    if (reasoning) this.reasoningPainted = appendText(reasoning, this.reasoningPainted, message.reasoning || '');
+    else this.reasoningPainted = 0;
+    const calls = message.tool_calls || [];
+    this.querySelectorAll('pre.tool-live').forEach((el, index) => {
+      this.toolPainted[index] = appendText(el, this.toolPainted[index] || 0, calls[index]?.function.arguments || '');
+    });
+    this.querySelector<AnswerView>('.chat-messages article:last-child spark-answer-view')?.paint(message.content || '');
+  }
+  private paintLiveStatus(stats: LiveTurnStats) {
+    this.statusNow = stats;
+    const root = this.querySelector('.live-generation-stats');
+    if (!root) return;
+    const [elapsed, ttft, generated] = root.querySelectorAll(':scope > span');
+    const fields = liveStatusFields(stats);
+    if (elapsed) elapsed.textContent = fields.elapsed;
+    if (ttft) ttft.textContent = fields.ttft;
+    if (generated) generated.textContent = fields.generated;
+  }
+  private async addFiles(list: FileList | File[]) {
+    const incoming = [...list];
+    if (!incoming.length || this.busy || this.replayBusy || this.pending.length) return;
+    const next = [...this.attachments];
+    const errors: string[] = [];
+    for (const file of incoming) {
+      try {
+        const attachment = await readAttachment(file);
+        const limit = attachmentWithinLimits(next, attachment);
+        if (limit) {errors.push(limit); break;}
+        next.push(attachment);
+      } catch (err) {errors.push(err instanceof Error ? err.message : String(err));}
+    }
+    if (this.busy || this.replayBusy) return;
+    this.attachments = next;
+    if (errors.length) this.error = errors.join(' ');
+    else if (this.error.startsWith('Attach') || this.error.includes('could not be read') || this.error.includes('is larger than')) this.error = '';
+  }
+  private onFileInput(event: Event) {
+    const input = event.target as HTMLInputElement;
+    void this.addFiles(input.files || []).finally(() => {input.value = '';});
+  }
+  private pastedFiles(data: DataTransfer | null): File[] {
+    const files = [...data?.files || []];
+    if (files.length) return files;
+    return [...data?.items || []].flatMap(item => {
+      if (item.kind !== 'file') return [];
+      const file = item.getAsFile();
+      return file ? [file] : [];
+    });
+  }
+  private onPaste(event: ClipboardEvent) {
+    const files = this.pastedFiles(event.clipboardData);
+    if (!files.length) return;
+    event.preventDefault();
+    const text = event.clipboardData?.getData('text/plain') || '';
+    if (text) this.draft += text;
+    void this.addFiles(files);
+  }
+  private onDragOver(event: DragEvent) {
+    if (this.busy || this.replayBusy || this.pending.length || !event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    this.dragging = true;
+  }
+  private onDragLeave(event: DragEvent) {
+    const next = event.relatedTarget;
+    if (next instanceof Node && (event.currentTarget as Node).contains(next)) return;
+    this.dragging = false;
+  }
+  private onDrop(event: DragEvent) {
+    this.dragging = false;
+    if (!event.dataTransfer?.files.length) return;
+    event.preventDefault();
+    void this.addFiles(event.dataTransfer.files);
+  }
+  private renderFiles(files: readonly Attachment[] | undefined, removable: boolean) {
+    if (!files?.length) return nothing;
+    return html`<ul class=${removable ? 'composer-files' : 'message-attachments'}>${files.map((file, index) => html`<li>
+      ${file.kind === 'image' && file.url ? html`<img src=${file.url} alt=${file.name}>` : nothing}
+      <span>${file.name}${file.omitted ? html`<span class="file-size">Not saved</span>` : file.bytes ? html`<span class="file-size">${formatAttachmentSize(file.bytes)}</span>` : nothing}</span>
+      ${removable ? html`<button type="button" aria-label=${`Remove ${file.name}`} @click=${() => {this.attachments = this.attachments.filter((_, item) => item !== index);}}>Remove</button>` : nothing}
+    </li>`)}</ul>`;
+  }
+  private renderFailure(message: Message) {
+    const failure = message.failure;
+    if (!failure) return nothing;
+    return html`<div class="request-failure" role="alert"><strong>${failure.title}</strong><p>${failure.summary}</p><p class="request-failure-detail"><span>Engine</span> ${failure.detail}</p>${failure.status == null ? nothing : html`<p class="request-failure-detail"><span>HTTP</span> ${failure.status}</p>`}</div>`;
+  }
+  private renderMessageBody(m: Message, index: number) {
+    const live = this.busy && m.role === 'assistant' && m === this.messages[this.messages.length - 1];
+    if (live) {
+      return html`<details class="reasoning"><summary>Reasoning</summary><pre class="reasoning-live"></pre></details><spark-answer-view .content=${''} .viewKey=${this.answerKey(index)} .plain=${this.sourceView} .streaming=${true}></spark-answer-view>${m.tool_calls?.map(t => html`<div class="tool-call"><strong>${t.function.name || 'Tool call'}</strong><pre class="tool-live"></pre></div>`)}`;
+    }
+    const reasoning = m.reasoning
+      ? html`<details class="reasoning"><summary>Reasoning</summary><pre>${m.reasoning}</pre></details>`
+      : nothing;
+    const content = m.content
+      ? m.role === 'assistant'
+        ? html`<spark-answer-view .content=${m.content} .viewKey=${this.answerKey(index)} .plain=${this.sourceView} .streaming=${false}></spark-answer-view>`
+        : html`<div class="message-content">${m.content}</div>`
+      : nothing;
+    const tools = m.tool_calls?.map(t => html`<div class="tool-call"><strong>${t.function.name || 'Tool call'}</strong><pre>${t.function.arguments}</pre></div>`);
+    return html`${this.renderFiles(m.attachments, false)}${reasoning}${content}${tools}${this.renderFailure(m)}`;
+  }
+  private rememberRequest(body: Record<string, unknown> | null) {
+    this.lastRequest = body;
+    this.lastRequestJson = body ? JSON.stringify(redactRequest(body), null, 2) : '';
+  }
   private sync(id: string, messages: Message[], newMessage = false) {
     const conversation = this.conversations.find(c => c.id === id);
     if (!conversation) return;
     conversation.messages = messages;
     if (newMessage) conversation.updatedAt = Date.now();
-    conversation.title = messages.find(m => m.role === 'user')?.content.replace(/\s+/g, ' ').slice(0, 60) || 'New conversation';
+    conversation.title = messageTitle(messages.find(m => m.role === 'user') || {content: ''}) || 'New conversation';
     if (id === this.activeId) {conversation.setup = {...this.setup}; this.messages = [...messages];}
   }
   private persist(streamingId?: string) {
     try {
       const candidates = this.conversations.map(c => c.id === streamingId ? {...c, messages: c.messages.map((m, i) => i === c.messages.length - 1 ? {...m, interrupted: true, finish: 'interrupted'} : m)} : c);
-      const stored = boundedConversations(candidates, this.activeId);
+      const stored = boundedConversations(candidates.map(c => ({...c, messages: messagesForHistory(c.messages)})), this.activeId);
       localStorage.setItem(HISTORY_KEY, JSON.stringify(stored));
       const keptIds = new Set(stored.map(c => c.id));
       this.conversations = this.conversations.filter(c => keptIds.has(c.id) || !c.messages.length && c.id === this.activeId);
@@ -602,8 +866,17 @@ export class Playground extends LightElement {
       for (const call of this.pending) old.push({role: 'tool', tool_call_id: call.id, content: this.toolResults[call.id]});
     } else {
       if (this.pending.length) return;
-      if (this.draft.trim()) {submittedPrompt = this.draft.trim(); old.push({role: 'user', content: submittedPrompt});}
-      else if (old[old.length - 1]?.role === 'user') submittedPrompt = old[old.length - 1].content;
+      if (this.draft.trim() || this.attachments.length) {
+        submittedPrompt = this.draft.trim();
+        old.push({role: 'user', content: submittedPrompt, ...(this.attachments.length ? {attachments: this.attachments} : {})});
+      }
+      else if (old[old.length - 1]?.role === 'user') {
+        submittedPrompt = old[old.length - 1].content;
+        if (old[old.length - 1].failure) {
+          const {failure: _previous, ...rest} = old[old.length - 1];
+          old[old.length - 1] = rest;
+        }
+      }
       else if (!importedRequest || !old.length) return;
     }
     let body: Record<string, unknown>;
@@ -611,50 +884,79 @@ export class Playground extends LightElement {
     try {
       const engine = model.engine || this.generationDefaults?.engine || null;
       body = buildRequest(this.setup, old, this.generationDefaults, engine);
-      if (submittedPrompt !== null) replayBody = buildRequest(this.setup, [{role: 'user', content: submittedPrompt}], this.generationDefaults, engine);
+      if (submittedPrompt !== null) replayBody = buildRequest(this.setup, [old[old.length - 1]], this.generationDefaults, engine);
     }
     catch (err) {this.error = err instanceof Error ? err.message : String(err); return;}
     let replayRunId: string | null = null;
     if (submittedPrompt !== null && replayBody) {
       const snapshot = replayThinkingSnapshot(this.setup, this.generationDefaults, replayBody);
       replayRunId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-      this.rememberReplayRun({
+      const userMessage = old[old.length - 1];
+      this.rememberReplayRun(backfillReplayPrompt(backfillReplayRun({
         id: replayRunId, messageIndex: old.length - 1,
         modelId: model.id, conversationId: this.activeId, at: Date.now(), user: submittedPrompt,
         system: this.setup.system, temperature: this.setup.temperature.trim(), top_p: this.setup.top_p.trim(),
         max_tokens: Number(replayBody.max_tokens), thinkingEnabled: snapshot.enabled, effortLabel: snapshot.effortLabel,
         request: replayBody, status: 'ready'
-      });
+      }, this.replayIdentity()), userMessage));
     }
     const assistant: Message = {role: 'assistant', content: ''};
     const conversation = [...old, assistant];
     const conversationId = this.activeId;
     const controller = this.controller = new AbortController();
-    this.busy = true; this.error = ''; this.notice = ''; this.draft = ''; this.toolResults = {}; this.lastRequest = body;
+    this.busy = true; this.error = ''; this.notice = ''; this.draft = ''; this.attachments = []; this.dragging = false; this.toolResults = {}; this.rememberRequest(body);
     this.lastExternalSampleAt = 0;
     this.openGenerationSpan = true;
+    this.reasoningPainted = 0;
+    this.toolPainted = [];
+    this.liveToolNames = '';
     this.sync(conversationId, conversation, true);
     this.persist(conversationId);
     const reducer = new ChatStreamReducer();
     const clock = new TurnClock(performance.now());
     this.startTokenWatch();
     this.liveClock = clock; this.liveState = reducer.state;
-    this.liveStats = clock.live(reducer.state, performance.now());
+    this.statusNow = clock.live(reducer.state, performance.now());
     let arrival = performance.now();
+    let lastYield = arrival;
+    let publishTimer: ReturnType<typeof setTimeout> | null = null;
+    let rejectWithoutReply = false;
+    let failure: RequestFailure | null = null;
+    const publish = () => {
+      if (publishTimer) {clearTimeout(publishTimer); publishTimer = null;}
+      if (this.controller !== controller) return;
+      const state = reducer.state;
+      const size = state.content.length + (state.reasoning?.length || 0) + (state.toolCalls.length ? JSON.stringify(state.toolCalls).length : 0);
+      if (size > MAX_RESPONSE_CHARS) {
+        this.error = 'Response exceeded the 8 Mi-character display limit';
+        controller.abort();
+        throw new Error(this.error);
+      }
+      const toolNames = state.toolCalls.map(call => call.function.name).join('\0');
+      Object.assign(assistant, {content: state.content, reasoning: state.reasoning, tool_calls: [...state.toolCalls]});
+      if (toolNames !== this.liveToolNames) {
+        this.liveToolNames = toolNames;
+        this.requestUpdate();
+      }
+      this.paintLiveStream();
+      const stats = clock.live(state, performance.now());
+      this.sampleExternalLive(stats);
+      this.paintLiveStatus(stats);
+      lastYield = performance.now();
+    };
+    const schedulePublish = () => {
+      if (publishTimer) return;
+      publishTimer = setTimeout(publish, STREAM_YIELD_MS);
+    };
     try {
       const response = await this.postChat(body, controller.signal);
-      if (!response.ok) {
-        const text = await response.text();
-        let detail: unknown = text;
-        try {const parsed = JSON.parse(text); detail = parsed.detail || parsed.error?.message || parsed.error || text;} catch { /* text error */ }
-        throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
-      }
+      if (!response.ok) throw await failureFromResponse(response);
       const effective = Number(response.headers.get('X-Effective-Max-Tokens'));
       if (this.controller === controller && Number.isInteger(effective) && effective > 0) {
-        this.lastRequest = {...body, max_tokens: effective};
+        this.rememberRequest({...body, max_tokens: effective});
         if (effective < Number(body.max_tokens)) this.notice = `Output budget adjusted to ${effective.toLocaleString()} tokens to leave room for the prompt within the engine context window.`;
       }
-      if (!response.body) throw new Error('No inference stream returned');
+      if (!response.body) throw describeRequestFailure('No inference stream was returned.', null, 'refused');
       for await (const chunk of readChatStream(response.body, {signal: controller.signal, onArrival: at => {arrival = at;}})) {
         if (hasStreamOutput(chunk)) {
           this.lastOutputAt = arrival; this.tokenWaitSeconds = 0;
@@ -662,27 +964,32 @@ export class Playground extends LightElement {
         }
         clock.observe(chunk, arrival);
         reducer.feed(chunk);
-        if (this.controller === controller) {
-          this.liveStats = clock.live(reducer.state, arrival);
-          this.sampleExternalLive(this.liveStats);
-        }
-        if (reducer.state.error) throw new Error(reducer.state.error.message);
-        Object.assign(assistant, {content: reducer.state.content, reasoning: reducer.state.reasoning, tool_calls: [...reducer.state.toolCalls]});
-        if (assistant.content.length + (assistant.reasoning?.length || 0) + JSON.stringify(assistant.tool_calls).length > MAX_RESPONSE_CHARS) {this.error = 'Response exceeded the 8 Mi-character display limit'; controller.abort(); throw new Error(this.error);}
-        this.sync(conversationId, conversation);
+        if (reducer.state.error) throw describeRequestFailure(reducer.state.error.message, null, reducer.state.content || reducer.state.reasoning || reducer.state.toolCalls.length ? 'partial' : 'refused');
+        if (performance.now() - lastYield >= STREAM_YIELD_MS) {
+          // A burst stays in microtasks until we yield, so paint and return to the browser together.
+          publish();
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        } else schedulePublish();
       }
       if (controller.signal.aborted) assistant.interrupted = true;
-      else if (!reducer.state.finish) throw new Error('Inference stream ended before a completion marker');
+      else if (!reducer.state.finish) throw describeRequestFailure('The stream ended before the model server reported that the reply was finished.', null, reducer.state.content || reducer.state.reasoning || reducer.state.toolCalls.length ? 'partial' : 'refused');
     } catch (err) {
-      assistant.interrupted = true;
-      if (this.controller === controller && !controller.signal.aborted) this.error = err instanceof Error ? err.message : String(err);
+      const reported = asRequestFailure(err);
+      if (controller.signal.aborted) assistant.interrupted = true;
+      else {
+        failure = reported;
+        if (reducer.state.content || reducer.state.reasoning || reducer.state.toolCalls.length) assistant.failure = reported;
+        else rejectWithoutReply = true;
+        if (this.controller === controller) this.error = `${reported.title}. ${reported.summary}`;
+      }
     } finally {
+      if (publishTimer) {clearTimeout(publishTimer); publishTimer = null;}
       const state = reducer.end();
       const ended = performance.now();
       const outputLimit = Number(body.max_tokens);
       let usageEstimated = false;
       if (!state.usage) {
-        const promptText = old.map(message => [message.content, message.reasoning, ...(message.tool_calls || []).map(call => `${call.function.name} ${call.function.arguments}`)].filter(Boolean).join('\n')).join('\n');
+        const promptText = old.map(message => [message.content, attachmentPromptText(message.attachments), message.reasoning, ...(message.tool_calls || []).map(call => `${call.function.name} ${call.function.arguments}`)].filter(Boolean).join('\n')).join('\n');
         const completionText = [state.reasoning, state.content, ...state.toolCalls.map(call => `${call.function.name} ${call.function.arguments}`)].filter(Boolean).join('\n');
         const prompt = estimateTokenCount(promptText);
         const completion = estimateTokenCount(completionText);
@@ -700,20 +1007,29 @@ export class Playground extends LightElement {
       const stats = clock.finish(state, ended, !!assistant.interrupted);
       const generated = clock.live(state, ended);
       const cost = usageEstimated ? null : turnCostUsd(state.usage, this.model?.price);
+      const servedEngine = model.engine || this.generationDefaults?.engine || null;
       Object.assign(assistant, {
         content: state.content, reasoning: state.reasoning, tool_calls: [...state.toolCalls],
-        usage: state.usage, stats, finish: assistant.interrupted ? 'interrupted' : state.finish,
+        usage: state.usage, stats, finish: assistant.interrupted ? 'interrupted' : assistant.failure ? 'error' : state.finish,
         ...(usageEstimated ? {usage_estimated: true} : {}),
         ...(Number.isInteger(outputLimit) && outputLimit > 0 ? {output_limit: outputLimit} : {}),
         ...(cost != null ? {cost_usd: cost} : {}),
+        ...(model.name ? {modelName: model.name} : {}),
+        ...(servedEngine ? {engine: servedEngine} : {}),
       });
       this.sampleExternalFinal(stats);
+      if (rejectWithoutReply) {
+        conversation.pop();
+        const turn = conversation[conversation.length - 1];
+        if (turn && failure) turn.failure = failure;
+      }
       if (replayRunId) this.updateReplayRun(replayRunId, {
         durationMs: stats.elapsed_ms ?? generated.elapsed_ms,
         generatedTokens: generated.generated_tokens, estimatedTokens: generated.estimated,
         generationTps: stats.generation_tps, estimatedGenerationTps: stats.generation_source === 'estimate',
         ...replayTotalTokens(state.usage, generated.generated_tokens, generated.estimated),
-        status: assistant.interrupted ? controller.signal.aborted ? 'cancelled' : 'failed' : 'completed',
+        status: assistant.interrupted ? controller.signal.aborted ? 'cancelled' : 'failed' : failure ? 'failed' : 'completed',
+        ...(failure ? {result: `${failure.title}. ${failure.detail}`.slice(0, 240)} : {}),
       });
       this.sync(conversationId, conversation); this.persist();
       if (this.controller === controller) {
@@ -726,19 +1042,26 @@ export class Playground extends LightElement {
   private startTokenWatch() {
     this.stopTokenWatch(); this.lastOutputAt = performance.now();
     this.progressTimer = setInterval(() => {
-      this.tokenWaitSeconds = Math.max(0, Math.floor((performance.now() - this.lastOutputAt) / 1000));
-      if (this.liveClock && this.liveState) {
-        this.liveStats = this.liveClock.live(this.liveState, performance.now());
-        this.sampleExternalLive(this.liveStats);
+      const waited = Math.max(0, Math.floor((performance.now() - this.lastOutputAt) / 1000));
+      if (waited !== this.tokenWaitSeconds && (waited >= TOKEN_STALL_SECONDS || this.tokenWaitSeconds >= TOKEN_STALL_SECONDS)) {
+        this.tokenWaitSeconds = waited;
       }
-    }, 100);
+      if (this.liveClock && this.liveState) {
+        const stats = this.liveClock.live(this.liveState, performance.now());
+        this.sampleExternalLive(stats);
+        this.paintLiveStatus(stats);
+      }
+    }, 250);
   }
   private stopTokenWatch() {
     if (this.progressTimer) clearInterval(this.progressTimer);
     this.progressTimer = null; this.tokenWaitSeconds = 0;
+    this.statusNow = null;
+    this.liveToolNames = '';
     this.liveClock = null; this.liveState = null;
   }
   private get displayedStats(): LiveTurnStats | null {
+    if (this.busy && this.statusNow) return this.statusNow;
     if (this.liveStats) return this.liveStats;
     const message = [...this.messages].reverse().find(m => m.role === 'assistant');
     if (!message?.stats) return null;
@@ -790,10 +1113,11 @@ export class Playground extends LightElement {
   }
   private async copyMessage(message: Message) {
     try {
-      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(message.content);
+      const text = [message.content, attachmentPromptText(message.attachments)].filter(Boolean).join('\n\n');
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
       else {
         const previous = document.activeElement as HTMLElement | null;
-        const input = document.createElement('textarea'); input.value = message.content; input.readOnly = true;
+        const input = document.createElement('textarea'); input.value = text; input.readOnly = true;
         input.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0';
         document.body.append(input);
         try {input.select(); if (!document.execCommand('copy')) throw new Error('Copy unavailable');}
@@ -853,12 +1177,13 @@ export class Playground extends LightElement {
           <label>Start pattern<select aria-label="Replay start pattern" .value=${this.replayPacing} ?disabled=${this.replayBusy} @change=${(event: Event) => {this.replayPacing = (event.target as HTMLSelectElement).value as 'simultaneous' | 'staggered';}}><option value="simultaneous">Simultaneous</option><option value="staggered">Staggered</option></select></label>
           ${this.replayPacing === 'staggered' ? html`<label>Spread over<input aria-label="Stagger spread seconds" type="number" min="0" max="30" step="0.5" .value=${this.replaySpreadSeconds} ?disabled=${this.replayBusy} @input=${(event: Event) => {this.replaySpreadSeconds = (event.target as HTMLInputElement).value;}}><span>s</span></label>` : nothing}
           <button ?disabled=${!selectedCount || !this.model?.healthy || this.stale || this.busy || this.replayBusy} @click=${() => void this.replaySelected()}>Replay selected</button>
+          <button ?disabled=${!selectedCount || this.replayBusy} @click=${() => this.deleteSelected()}>Delete</button>
           ${this.replayBusy ? html`<button @click=${this.stopReplayBatch}>Stop batch</button>` : nothing}
         </div>
       </div>
       <div id="replay-body" class="replay-body" ?hidden=${this.replayCollapsed}>
       ${this.replayNotice ? html`<p class="context-note" role="status">${this.replayNotice}</p>` : nothing}
-      ${runs.length ? html`<div class="table-scroll replay-scroll"><table class="replay-table"><thead><tr><th scope="col">Select</th><th scope="col">Timestamp</th><th scope="col">User<br>prompt</th><th scope="col">System<br>prompt</th><th scope="col">Temp</th><th scope="col">Effort</th><th scope="col">Top P</th><th scope="col">Max<br>tokens</th><th scope="col">Time</th><th scope="col">Tokens</th><th scope="col">Latest<br>run</th></tr></thead><tbody>
+      ${runs.length ? html`<div class="table-scroll replay-scroll"><table class="replay-table"><thead><tr><th scope="col">Select</th><th scope="col">Timestamp</th><th scope="col">Model</th><th scope="col">Engine</th><th scope="col">User<br>prompt</th><th scope="col">System<br>prompt</th><th scope="col">Temp</th><th scope="col">Effort</th><th scope="col">Top P</th><th scope="col">Max<br>tokens</th><th scope="col">Time</th><th scope="col">Tokens</th><th scope="col">Latest<br>run</th></tr></thead><tbody>
         ${runs.map(run => {
           const progress = this.replayProgress.get(run.id);
           const running = run.status === 'running';
@@ -873,10 +1198,13 @@ export class Playground extends LightElement {
           const speed = running ? progress?.generationTps : run.generationTps ?? (Number.isFinite(oldSpeed) ? oldSpeed : null);
           const speedEstimate = running || run.estimatedGenerationTps || /≈\s*[\d.]+ tok\/s/.test(run.result || '');
           const completed = run.status === 'completed';
+          const promptText = this.replayPromptText(run);
           return html`<tr>
-          <td><input type="checkbox" aria-label=${'Select replay for ' + run.user.slice(0, 80)} .checked=${this.selectedRunIds.includes(run.id)} ?disabled=${this.replayBusy} @change=${(event: Event) => this.toggleReplayRun(run.id, (event.target as HTMLInputElement).checked)}></td>
+          <td><input type="checkbox" aria-label=${'Select replay for ' + promptText.slice(0, 80)} .checked=${this.selectedRunIds.includes(run.id)} ?disabled=${this.replayBusy} @change=${(event: Event) => this.toggleReplayRun(run.id, (event.target as HTMLInputElement).checked)}></td>
           <td class="replay-time" title=${run.source === 'conversation-history' ? 'Approximate: individual turn timestamps were not stored; this is the conversation’s last saved time.' : ''}>${run.source === 'conversation-history' ? '~ ' : ''}${conversationTimestamp(run.at)}</td>
-          <td class="replay-prompt" title=${run.user}>${run.user}</td>
+          <td class="replay-model" title=${run.modelName || ''}>${run.modelName || '—'}</td>
+          <td class="replay-engine">${backendLabel(run.engine) || '—'}</td>
+          <td class="replay-prompt" title=${promptText}>${promptText}</td>
           <td class="replay-prompt" title=${run.system || 'No system prompt'}>${run.system || '—'}</td>
           <td>${run.temperature || 'Default'}</td><td>${run.effortLabel}</td><td>${run.top_p || 'Default'}</td><td>${run.max_tokens.toLocaleString()}</td>
           <td class="replay-number">${elapsedMs == null ? '—' : running ? replayElapsed(elapsedMs) : `${Math.round(elapsedMs / 1000)} s`}</td><td class="replay-number" title=${tokenEstimate ? 'Estimated from generated text because engine token usage was unavailable.' : 'Generated tokens reported by the engine.'}>${generatedTokens == null ? '—' : `${tokenEstimate ? '≈ ' : ''}${generatedTokens.toLocaleString()}`}</td>
@@ -901,11 +1229,11 @@ export class Playground extends LightElement {
       ${!this.model?.healthy || this.stale ? html`<div class="notice">Choose a healthy model with fresh status to send a message.</div>` : nothing}
       ${this.error ? html`<div class="notice error" role="alert">${this.error}</div>` : nothing}${this.notice ? html`<p class="context-note" role="status">${this.notice}</p>` : nothing}
       ${this.busy && this.tokenWaitSeconds >= TOKEN_STALL_SECONDS ? html`<div class="notice error" role="status">No tokens received for ${this.tokenWaitSeconds} s. A long prefill, another request, or stalled generation may be delaying this reply while the API still responds.</div>` : nothing}
-      <div class="chat-messages" aria-label="Conversation messages" @scroll=${this.trackScroll}>${this.messages.length ? this.messages.map((m, index) => html`<article class="chat-message ${m.role}"><div class="message-role">${m.role}${m.interrupted ? html`<span> · interrupted</span>` : nothing}${this.userCopy(m)}</div>${m.reasoning ? html`<details class="reasoning"><summary>Reasoning</summary><pre>${m.reasoning}</pre></details>` : nothing}${m.content ? m.role === 'assistant' ? html`<spark-answer-view .content=${m.content} .viewKey=${this.answerKey(index)} .plain=${this.sourceView} .streaming=${this.busy && m === this.messages[this.messages.length - 1]}></spark-answer-view>` : html`<div class="message-content">${m.content}</div>` : this.busy && m === this.messages[this.messages.length - 1] ? html`<span class="subtle">Waiting for tokens…</span>` : nothing}${m.tool_calls?.map(t => html`<div class="tool-call"><strong>${t.function.name || 'Tool call'}</strong><pre>${t.function.arguments}</pre></div>`)}${m.usage || m.stats || m.finish === 'length' ? renderTurnStatus(m) : nothing}${m.interrupted ? html`<button @click=${this.discard} ?disabled=${this.busy}>Discard interrupted reply</button>` : nothing}</article>`) : html`<div class="chat-empty">Start a conversation with ${this.model?.name || 'a model'}.<span>Answers and reasoning stream here. Tool results are entered manually.</span></div>`}</div>
+      <div class="chat-messages" aria-label="Conversation messages" @scroll=${this.trackScroll}>${this.messages.length ? this.messages.map((m, index) => html`<article class="chat-message ${m.role}"><div class="message-role">${m.role}${m.interrupted ? html`<span> · interrupted</span>` : nothing}${this.userCopy(m)}</div>${this.renderMessageBody(m, index)}${m.usage || m.stats || m.finish === 'length' || m.role === 'assistant' && m.failure ? renderTurnStatus(m) : nothing}${m.interrupted ? html`<button @click=${this.discard} ?disabled=${this.busy}>Discard interrupted reply</button>` : nothing}</article>`) : html`<div class="chat-empty">Start a conversation with ${this.model?.name || 'a model'}.<span>Answers and reasoning stream here. Attach images and files, or enter tool results manually.</span></div>`}</div>
       ${this.pending.length && !this.busy && !this.replayBusy ? html`<div class="tool-results"><h2>Tool results</h2><p class="context-note">Provide each function's result to continue the conversation.</p>${this.pending.map(t => html`<label>${t.function.name}<textarea aria-label=${`Result for ${t.function.name}`} .value=${this.toolResults[t.id] || ''} @input=${(e: Event) => {this.toolResults = {...this.toolResults, [t.id]: (e.target as HTMLTextAreaElement).value};}} placeholder="Enter the tool result"></textarea></label>`)}<button @click=${() => void this.send(true)} ?disabled=${!this.model?.healthy || this.stale || this.replayBusy}>Submit results & continue</button></div>` : nothing}
-      <form class="composer" @submit=${(e: Event) => {e.preventDefault(); void this.send();}}><label class="sr-only" for="chat-prompt">Message</label><textarea id="chat-prompt" .value=${this.draft} @input=${(e: Event) => {this.draft = (e.target as HTMLTextAreaElement).value;}} ?disabled=${this.busy || this.replayBusy || !!this.pending.length} placeholder="Message the selected model…" @keydown=${(e: KeyboardEvent) => {if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {e.preventDefault(); void this.send();}}}></textarea><div class="composer-actions">${renderLiveStatus(this.displayedStats, this.busy)}${this.busy ? html`<button type="button" @click=${() => this.controller?.abort()}>Stop generation</button>` : html`<button type="submit" ?disabled=${!this.model?.healthy || this.stale || this.replayBusy || !!this.pending.length || this.interrupted || !this.draft.trim() && this.messages[this.messages.length - 1]?.role !== 'user'}>Send message</button>`}</div></form></div></section>
+      <form class="composer ${this.dragging ? 'dragging' : ''}" @submit=${(e: Event) => {e.preventDefault(); void this.send();}} @dragover=${this.onDragOver} @dragleave=${this.onDragLeave} @drop=${this.onDrop}>${this.renderFiles(this.attachments, true)}<label class="sr-only" for="chat-prompt">Message</label><textarea id="chat-prompt" .value=${this.draft} @input=${(e: Event) => {this.draft = (e.target as HTMLTextAreaElement).value;}} @paste=${this.onPaste} ?disabled=${this.busy || this.replayBusy || !!this.pending.length} placeholder="Message the selected model. Paste or drop images and files to attach them." @keydown=${(e: KeyboardEvent) => {if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {e.preventDefault(); void this.send();}}}></textarea><div class="composer-actions">${this.busy ? html`<span class="live-generation-stats" aria-label="Generation progress"><span role="timer" aria-live="off" title="Elapsed time for this request, including waiting"></span><span title="Time to first reasoning, answer, or tool output; engine timing is used after completion when available"></span><span title="Generated tokens reported by the engine, including thinking and answer"></span></span>` : renderLiveStatus(this.displayedStats, false)}<div class="composer-buttons"><input id="chat-files" class="file-input" type="file" multiple tabindex="-1" aria-hidden="true" ?disabled=${this.busy || this.replayBusy || !!this.pending.length} @change=${this.onFileInput}><button type="button" @click=${() => this.querySelector<HTMLInputElement>('#chat-files')?.click()} ?disabled=${this.busy || this.replayBusy || !!this.pending.length} title="Images are sent to the model as images. Text files are included in the prompt. Other files are sent as file data. Up to 8 files.">Attach files</button>${this.busy ? html`<button type="button" @click=${() => this.controller?.abort()}>Stop generation</button>` : html`<button type="submit" ?disabled=${!this.model?.healthy || this.stale || this.replayBusy || !!this.pending.length || this.interrupted || !this.draft.trim() && !this.attachments.length && this.messages[this.messages.length - 1]?.role !== 'user'}>Send message</button>`}</div></div></form></div></section>
       <div class="playground-performance"><spark-metrics .rows=${this.probeRows} .now=${this.probe} .windowSeconds=${this.windowSeconds} .sampledAt=${this.sampledAt} .generationSpan=${this.generationFirstAt == null ? null : {firstAt: this.generationFirstAt, endAt: this.generationEndAt}}></spark-metrics></div>
       </div>
-      <aside class="panel chat-settings"><div class="panel-heading"><h2>Generation settings</h2></div><fieldset ?disabled=${this.busy || this.replayBusy}><label>System prompt<textarea .value=${this.setup.system} @input=${(e: Event) => this.setupField('system', (e.target as HTMLTextAreaElement).value)} placeholder="Optional instructions"></textarea></label><div class="parameter-grid">${(['temperature', 'top_p'] as const).map(key => html`<label>${{temperature: 'Temperature', top_p: 'Top P'}[key]}<input type="number" step="0.1" .value=${this.setup[key]} @input=${(e: Event) => this.setupField(key, (e.target as HTMLInputElement).value)} placeholder=${this.samplingPlaceholder(key)} title=${'Engine default: ' + (this.generationDefaults?.engine_defaults[key] ?? 'not reported') + '; model metadata: ' + (this.generationDefaults?.model_defaults[key] ?? 'not available')}>${this.renderSamplingDefault(key)}</label>`)}<label>Top K<input aria-label="Top K" type="number" min="0" step="1" .value=${this.setup.top_k ?? ''} @input=${(e: Event) => this.setupField('top_k', (e.target as HTMLInputElement).value)} placeholder=${this.samplingPlaceholder('top_k')}>${this.renderSamplingDefault('top_k')}</label><label>Max tokens<select aria-label="Max tokens" @change=${(e: Event) => this.setupField('max_tokens', (e.target as HTMLSelectElement).value)}>${!MAX_TOKEN_CHOICES.includes(Number(this.setup.max_tokens)) ? html`<option value=${this.setup.max_tokens} selected>${Number(this.setup.max_tokens).toLocaleString()}</option>` : nothing}${MAX_TOKEN_CHOICES.map(value => html`<option value=${String(value)} .selected=${this.setup.max_tokens === String(value)}>${value.toLocaleString()}</option>`)}</select></label></div><label>Thinking<select aria-label="Thinking" @change=${(e: Event) => this.setupField('thinking', (e.target as HTMLSelectElement).value)}>${['default', 'on', 'off'].map(v => html`<option value=${v} .selected=${this.setup.thinking === v}>${v === 'default' ? defaultLabel(this.generationDefaults, 'enable_thinking') : v === 'on' ? 'Enabled' : 'Disabled'}</option>`)}</select></label><label>Reasoning effort<select aria-label="Reasoning effort" ?disabled=${!this.setup.request_effort && !thinkingEnabled(this.setup.thinking, this.generationDefaults)} @change=${(e: Event) => this.setupField('reasoning_effort', (e.target as HTMLSelectElement).value)}>${['', 'low', 'medium', 'high', 'xhigh'].map(v => html`<option value=${v} .selected=${this.setup.reasoning_effort === v}>${v === '' ? defaultLabel(this.generationDefaults, 'reasoning_effort') : v === 'xhigh' ? 'Extra high' : v === 'low' ? 'Low' : v === 'high' ? 'High' : 'Medium'}</option>`)}</select></label>${!this.setup.request_effort && !thinkingEnabled(this.setup.thinking, this.generationDefaults) ? html`<span class="subtle">Reasoning effort requires thinking to be enabled.</span>` : nothing}<details class="advanced-settings"><summary>Advanced settings</summary><div class="advanced-settings-body">${this.renderPenaltyAndBudget()}${this.renderDefaultInfo()}<details><summary>Tools · JSON definitions</summary><textarea class="tools-editor" aria-label="Tool definitions" .value=${this.setup.tools} @input=${(e: Event) => this.setupField('tools', (e.target as HTMLTextAreaElement).value)} placeholder='[{"type":"function","function":{"name":"…","parameters":{…}}}]'></textarea></details></div></details><label>Preset name<input .value=${this.presetName} @input=${(e: Event) => {this.presetName = (e.target as HTMLInputElement).value;}} placeholder="Name your settings"></label><button @click=${this.savePreset}>Save preset</button>${this.presets.length ? html`<label>Load preset<select aria-label="Load preset" @change=${(e: Event) => {const p = this.presets.find(p => p.name === (e.target as HTMLSelectElement).value); if (p) {this.setup = normalizeSetup(p.setup); this.presetName = p.name;}}}><option value="">Choose a preset</option>${this.presets.map(p => html`<option value=${p.name}>${p.name}</option>`)}</select></label>` : nothing}</fieldset><details class="request-inspector"><summary>Last request · JSON</summary><pre>${this.lastRequest ? JSON.stringify(this.lastRequest, null, 2) : 'Send a message to inspect the request.'}</pre></details><p class="context-note">Presets and up to 30 past conversations are saved in this browser. Export JSON to keep a separate copy.</p></aside></div>${this.renderReplayHistory()}`;
+      <aside class="panel chat-settings"><div class="panel-heading"><h2>Generation settings</h2></div><fieldset ?disabled=${this.busy || this.replayBusy}><label>System prompt<textarea .value=${this.setup.system} @input=${(e: Event) => this.setupField('system', (e.target as HTMLTextAreaElement).value)} placeholder="Optional instructions"></textarea></label><div class="parameter-grid">${(['temperature', 'top_p'] as const).map(key => html`<label>${{temperature: 'Temperature', top_p: 'Top P'}[key]}<input type="number" step="0.1" .value=${this.setup[key]} @input=${(e: Event) => this.setupField(key, (e.target as HTMLInputElement).value)} placeholder=${this.samplingPlaceholder(key)} title=${'Engine default: ' + (this.generationDefaults?.engine_defaults[key] ?? 'not reported') + '; model metadata: ' + (this.generationDefaults?.model_defaults[key] ?? 'not available')}>${this.renderSamplingDefault(key)}</label>`)}<label>Top K<input aria-label="Top K" type="number" min="0" step="1" .value=${this.setup.top_k ?? ''} @input=${(e: Event) => this.setupField('top_k', (e.target as HTMLInputElement).value)} placeholder=${this.samplingPlaceholder('top_k')}>${this.renderSamplingDefault('top_k')}</label><label>Max tokens<select aria-label="Max tokens" @change=${(e: Event) => this.setupField('max_tokens', (e.target as HTMLSelectElement).value)}>${!MAX_TOKEN_CHOICES.includes(Number(this.setup.max_tokens)) ? html`<option value=${this.setup.max_tokens} selected>${Number(this.setup.max_tokens).toLocaleString()}</option>` : nothing}${MAX_TOKEN_CHOICES.map(value => html`<option value=${String(value)} .selected=${this.setup.max_tokens === String(value)}>${value.toLocaleString()}</option>`)}</select></label></div><label>Thinking<select aria-label="Thinking" @change=${(e: Event) => this.setupField('thinking', (e.target as HTMLSelectElement).value)}>${['default', 'on', 'off'].map(v => html`<option value=${v} .selected=${this.setup.thinking === v}>${v === 'default' ? defaultLabel(this.generationDefaults, 'enable_thinking') : v === 'on' ? 'Enabled' : 'Disabled'}</option>`)}</select></label><label>Reasoning effort<select aria-label="Reasoning effort" ?disabled=${!this.setup.request_effort && !thinkingEnabled(this.setup.thinking, this.generationDefaults)} @change=${(e: Event) => this.setupField('reasoning_effort', (e.target as HTMLSelectElement).value)}>${['', 'low', 'medium', 'high', 'xhigh'].map(v => html`<option value=${v} .selected=${this.setup.reasoning_effort === v}>${v === '' ? defaultLabel(this.generationDefaults, 'reasoning_effort') : v === 'xhigh' ? 'Extra high' : v === 'low' ? 'Low' : v === 'high' ? 'High' : 'Medium'}</option>`)}</select></label>${!this.setup.request_effort && !thinkingEnabled(this.setup.thinking, this.generationDefaults) ? html`<span class="subtle">Reasoning effort requires thinking to be enabled.</span>` : nothing}<details class="advanced-settings"><summary>Advanced settings</summary><div class="advanced-settings-body">${this.renderPenaltyAndBudget()}${this.renderDefaultInfo()}<details><summary>Tools · JSON definitions</summary><textarea class="tools-editor" aria-label="Tool definitions" .value=${this.setup.tools} @input=${(e: Event) => this.setupField('tools', (e.target as HTMLTextAreaElement).value)} placeholder='[{"type":"function","function":{"name":"…","parameters":{…}}}]'></textarea></details></div></details><label>Preset name<input .value=${this.presetName} @input=${(e: Event) => {this.presetName = (e.target as HTMLInputElement).value;}} placeholder="Name your settings"></label><button @click=${this.savePreset}>Save preset</button>${this.presets.length ? html`<label>Load preset<select aria-label="Load preset" @change=${(e: Event) => {const p = this.presets.find(p => p.name === (e.target as HTMLSelectElement).value); if (p) {this.setup = normalizeSetup(p.setup); this.presetName = p.name;}}}><option value="">Choose a preset</option>${this.presets.map(p => html`<option value=${p.name}>${p.name}</option>`)}</select></label>` : nothing}</fieldset><details class="request-inspector"><summary>Last request · JSON</summary><pre>${this.lastRequestJson || 'Send a message to inspect the request.'}</pre></details><p class="context-note">Presets and up to 30 past conversations are saved in this browser. Images stay in this session and are left out of that history. Export JSON to keep a copy that includes them.</p></aside></div>${this.renderReplayHistory()}`;
   }
 }
