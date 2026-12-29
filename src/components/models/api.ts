@@ -78,6 +78,15 @@ export async function postModelAction(sparkId: string, modelId: string, action: 
   return res.json();
 }
 
+export async function fetchModelLogs(sparkId: string, modelId: string, tail = 400): Promise<{ model_id: string; logs: string }> {
+  const res = await fetch(`/api/sparks/${encodeURIComponent(sparkId)}/models/${encodeURIComponent(modelId)}/logs?tail=${tail}`, {
+    headers: { ...authHeaders() },
+  });
+  if (!res.ok) await fail(res);
+  const body = await res.json();
+  return { model_id: modelId, logs: typeof body.logs === "string" ? body.logs : "" };
+}
+
 export async function acknowledgeOperation(sparkId: string, operationId: string): Promise<ModelOperation> {
   const res = await fetch(`/api/sparks/${encodeURIComponent(sparkId)}/models/operations/${encodeURIComponent(operationId)}/acknowledge`, {
     method: "POST",

@@ -132,6 +132,24 @@ export function registerModelRoutes(app, deps) {
     }
   }
 
+  app.get("/api/sparks/:id/models/:modelId/logs", async (req, res) => {
+    const spark = loadSpark(req, res);
+    if (!spark) return;
+    const modelId = req.params.modelId;
+    if (typeof modelId !== "string" || !MODEL_ID.test(modelId)) {
+      return send(res, 400, { error: "Unknown model id" }, readKey());
+    }
+    const requested = Number(req.query.tail);
+    const tail = Number.isInteger(requested) ? requested : 400;
+    try {
+      const body = await client.logs(spark, modelId, tail);
+      send(res, 200, body, readKey());
+    } catch (err) {
+      const status = Number.isInteger(err?.status) ? err.status : 503;
+      send(res, status, { error: err instanceof Error ? err.message : "Container log unavailable" }, readKey());
+    }
+  });
+
   app.post("/api/sparks/:id/models/:modelId/activate", (req, res) => {
     void switchModel(req, res, "activate");
   });

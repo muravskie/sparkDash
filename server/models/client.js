@@ -234,5 +234,10 @@ export function createControllerClient(opts = {}) {
       if (action !== "activate" && action !== "deactivate") throw new ActionError(404, "Unknown lifecycle action");
       return request(spark, "POST", `/v1/models/${encodeURIComponent(modelId)}/${action}`, {});
     },
+    async logs(spark, modelId, tail = 400) {
+      const size = Number.isInteger(tail) ? Math.max(1, Math.min(tail, 2000)) : 400;
+      const body = await request(spark, "GET", `/v1/models/${encodeURIComponent(modelId)}/logs?tail=${size}`);
+      return { model_id: modelId, logs: typeof body?.logs === "string" ? body.logs : "" };
+    },
   };
 }

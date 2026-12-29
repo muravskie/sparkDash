@@ -2,7 +2,7 @@ import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeSpark } from "../../testing/fixtures";
 import { flush, render } from "../../testing/render";
-import { ModelsPage } from "./ModelsPage";
+import { mergeContainerLog, ModelsPage } from "./ModelsPage";
 
 const model = {
   id: "qwen3.8-27b",
@@ -30,6 +30,16 @@ function board(over: Record<string, unknown> = {}) {
     ...over,
   };
 }
+
+describe("mergeContainerLog", () => {
+  it("appends only the new suffix of a docker tail", () => {
+    expect(mergeContainerLog("alpha\n", "alpha\nbeta\n")).toEqual({ mode: "append", text: "beta\n" });
+    expect(mergeContainerLog("alpha\nbeta partial", "alpha\nbeta partial more\n")).toEqual({ mode: "append", text: " more\n" });
+    expect(mergeContainerLog("old\nalpha\n", "alpha\nbeta\n")).toEqual({ mode: "append", text: "beta\n" });
+    expect(mergeContainerLog("alpha\n", "alpha\n")).toEqual({ mode: "same", text: "" });
+    expect(mergeContainerLog("alpha\n", "replaced\n")).toEqual({ mode: "replace", text: "replaced\n" });
+  });
+});
 
 describe("ModelsPage", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -74,6 +84,67 @@ describe("ModelsPage", () => {
     act(() => confirm!.click());
     await flush();
     expect(calls.some((call) => call.includes("/activate") && call.startsWith("POST"))).toBe(true);
+    await flush();
+    expect(calls.some((call) => call.includes("/logs"))).toBe(true);
+    expect(container.textContent).toContain("Container output · qwen3.8-27b");
+    expect(container.textContent).toContain("Waiting for the start script…");
+  });
+
+  it("tails the healthy running model when the container pill opens", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        calls.push(String(url));
+        if (String(url).includes("/logs")) return { ok: true, json: async () => ({ logs: "start script ready" }) };
+        return {
+          ok: true,
+          json: async () => board({
+            models: [{ ...model, runtime: "running", health: { status: "healthy", label: "Healthy", reason: null } }],
+          }),
+        };
+      })
+    );
+    const { container } = render(<ModelsPage sparks={[makeSpark("a")]} />);
+    await flush();
+    const trace = [...container.querySelectorAll("button")].find((button) => button.textContent === "Container output") as HTMLButtonElement;
+    act(() => trace.click());
+    await flush();
+    expect(calls.some((call) => call.includes("/logs"))).toBe(true);
+    expect(container.textContent).toContain("Container output · qwen3.8-27b");
+    expect(container.textContent).toContain("start script ready");
+    expect(container.textContent).not.toContain("Activate a model to follow");
+  });
+
+  it("appends a refreshed tail without dropping the lines already shown", async () => {
+    let pulls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url).includes("/logs")) {
+          pulls += 1;
+          const logs = pulls === 1 ? "alpha\n" : "alpha\nbeta\n";
+          return { ok: true, json: async () => ({ logs }) };
+        }
+        return {
+          ok: true,
+          json: async () => board({
+            models: [{ ...model, runtime: "running", health: { status: "healthy", label: "Healthy", reason: null } }],
+          }),
+        };
+      })
+    );
+    const { container } = render(<ModelsPage sparks={[makeSpark("a")]} />);
+    await flush();
+    const trace = [...container.querySelectorAll("button")].find((button) => button.textContent === "Container output") as HTMLButtonElement;
+    act(() => trace.click());
+    await flush();
+    expect(container.textContent).toContain("alpha");
+    const refresh = [...container.querySelectorAll("button")].find((button) => button.textContent === "Refresh") as HTMLButtonElement;
+    act(() => refresh.click());
+    await flush();
+    const shown = container.querySelector(".mdls-log__out")?.textContent ?? "";
+    expect(shown).toBe("alpha\nbeta\n");
   });
 
   it("asks for an acknowledgement when an outcome is unknown", async () => {
@@ -93,7 +164,19 @@ describe("ModelsPage", () => {
     expect(container.textContent).toContain("unknown");
     expect(container.textContent).toContain(new Date("2026-11-22T16:17:44.173Z").toLocaleString());
     expect(container.textContent).not.toContain("txn-1");
+    expect(container.textContent).not.toContain("stopping");
     expect(container.textContent).toContain("Acknowledge after review");
+    const activity = [...container.querySelectorAll("button")].find((button) => button.textContent === "Controller activity") as HTMLButtonElement;
+    const trace = [...container.querySelectorAll("button")].find((button) => button.textContent === "Container output") as HTMLButtonElement;
+    expect(trace.getAttribute("aria-expanded")).toBe("false");
+    expect(container.textContent).not.toContain("Activate a model to follow");
+    act(() => trace.click());
+    expect(container.textContent).toContain("Activate a model to follow its container output.");
+    act(() => trace.click());
+    expect(container.textContent).not.toContain("Activate a model to follow");
+    expect(activity.getAttribute("aria-expanded")).toBe("false");
+    act(() => activity.click());
+    expect(container.textContent).toContain("stopping");
     const activate = [...container.querySelectorAll("button")].find((button) => button.textContent === "Activate") as HTMLButtonElement;
     expect(activate.disabled).toBe(true);
   });

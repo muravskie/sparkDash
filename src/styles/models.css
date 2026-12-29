@@ -92,6 +92,104 @@
   padding: 8px 0;
   border-top: 1px solid var(--color-border);
 }
+.mdls-sparkline {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.mdls-activity {
+  margin-left: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+.mdls-pills {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.mdls-pill {
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-muted-strong);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.mdls-pill.is-on {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-text-strong);
+}
+.mdls-activity__panel {
+  width: min(420px, 70vw);
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  padding: 4px 12px 8px;
+}
+.mdls.mdls--trace {
+  height: calc(100dvh - var(--mdls-top, 0px) - var(--mdls-bottom, 16px));
+  max-height: calc(100dvh - var(--mdls-top, 0px) - var(--mdls-bottom, 16px));
+  overflow: hidden;
+}
+.mdls.mdls--trace .mdls-stack {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.mdls.mdls--trace .mdls-above {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 48%;
+  overflow: auto;
+}
+.mdls-trace {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-height: 0;
+  padding: 12px;
+}
+.mdls.mdls--trace .mdls-trace {
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+.mdls-log {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 8px;
+  min-height: 0;
+}
+.mdls-log__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mdls-log__out {
+  margin: 0;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 12px;
+  line-height: 1.45;
+  background: var(--color-base);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 10px;
+}
 .mdls-empty p,
 .mdls section.panel > p {
   margin: 8px 0 0;

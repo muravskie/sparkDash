@@ -290,3 +290,17 @@ test("script launch uses a cached controller reading and does not open SSH by it
   assert.match(again, /cannot be matched/);
   assert.equal(calls, 1);
 });
+
+test("model logs are the controller container tail", async () => {
+  const client = {
+    status: async () => ({ models: [registered()] }),
+    transactions: async () => ({ transactions: [] }),
+    logs: async (_spark, modelId, tail) => ({ model_id: modelId, logs: `tail ${tail}\nstarting` }),
+  };
+  await withServer(client, {}, async (port) => {
+    const res = await json(port, "/api/sparks/s1/models/qwen3.8-flash-next-fp4-az/logs?tail=400");
+    assert.equal(res.status, 200);
+    assert.equal(res.body.logs, "tail 400\nstarting");
+    assert.equal(res.raw.includes(SECRET), false);
+  });
+});
