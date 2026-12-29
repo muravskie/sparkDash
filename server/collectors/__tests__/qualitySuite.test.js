@@ -971,3 +971,32 @@ test("scoring v6: Reasoning reads a unit on either number of the answer line", (
   assert.equal(scoreItem({ category: "reason", expected: { first: 109, second: 31 } }, "Answer: 109 dollars, 31 dollars").ok, true);
   assert.equal(parseReasonAnswer("Answer: 36 or 37, 24"), null);
 });
+
+test("scoring v7: MATH accepts equivalent dialect without becoming an algebra grader", () => {
+  assert.ok(SCORING_VERSION >= 7);
+  assert.equal(scoreMath({ expected: "11\\sqrt2" }, "Answer: 11\\sqrt{2}").ok, true);
+  assert.equal(scoreMath({ expected: "\\frac{11+9a}{20}" }, "Answer: \\frac{9a+11}{20}").ok, true);
+  assert.equal(scoreMath({ expected: "11 \\sqrt{5} + 11" }, "Answer: 11+11\\sqrt{5}").ok, true);
+  assert.equal(scoreMath({ expected: "-4" }, "Answer: \\(\\{-4\\}\\)").ok, true);
+  assert.equal(scoreMath({ expected: "3, 5, 7" }, "Answer: \\(\\{7,5,3\\}\\)").ok, true);
+  assert.equal(scoreMath({ expected: "(a+5)(b+2)" }, "Answer: (a+5)(b+2)").ok, true);
+  assert.equal(normalizeAnswerRemainder("(a+5)(b+2)"), "(a+5)(b+2)");
+  assert.equal(scoreMath({ expected: "\\left( \\frac{3}{2}, -13 \\right)" }, "Answer: \\left(\\frac{3}{2}, -13\\right)").ok, true);
+  assert.equal(scoreMath({ expected: "\\frac9{19}" }, "Answer: \\frac{9}{19}").ok, true);
+  assert.equal(scoreMath({ expected: "\\frac 34" }, "Answer: \\frac{3}{4}").ok, true);
+  assert.equal(scoreMath({ expected: "\\$36" }, "Answer: 36").ok, true);
+  assert.equal(scoreMath({ expected: ".35625" }, "Answer: 0.35625").ok, true);
+  assert.equal(scoreMath({ expected: "11,\\! 111,\\! 111,\\! 100" }, "Answer: 11111111100").ok, true);
+  assert.equal(scoreMath({ expected: "4210_{5}" }, "Answer: 4210_5").ok, true);
+  assert.equal(scoreMath({ expected: "55^\\circ" }, "Answer: 55°").ok, true);
+  assert.equal(scoreMath({ expected: "\\text{east}" }, "Answer: East").ok, true);
+  assert.equal(scoreMath({ expected: "-2,1" }, "Answer: 1, -2").ok, true);
+  assert.equal(scoreMath({ expected: "1 \\pm \\sqrt{19}" }, "Answer: 1-\\sqrt{19}, 1+\\sqrt{19}").ok, true);
+  assert.equal(scoreMath({ expected: "864 \\mbox{ inches}^2" }, "Answer: 864").ok, true);
+  assert.equal(scoreMath({ expected: "-13x+3" }, "Answer: 3-13x").ok, true);
+  assert.equal(scoreMath({ expected: "(1,2)" }, "Answer: (2,1)").ok, false);
+  assert.equal(scoreMath({ expected: "2516_8" }, "Answer: 2516").ok, false);
+  assert.equal(scoreMath({ expected: "11 \\sqrt{5} + 11" }, "Answer: 11(1+\\sqrt{5})").ok, false);
+  assert.equal(parseSingleAnswer("Answer: 540 (3*3*60)"), 540);
+});
+

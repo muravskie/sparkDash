@@ -45,8 +45,12 @@ export const SUITE_VERSION = 2;
  *      comma as part of a number only outside (), [] and {}; (12,102) is no longer read as 12102
  *   6: reasoning's two-number answer line takes a unit on either number, as single numbers already
  *      did ("Answer: 109 dollars, 31 dollars" is 109, 31; a hedge such as "36 or 37, 24" still fails)
+ *   7: MATH canonicalizes equivalent dialect: \\sqrt{2}/\\sqrt2, mixed \\frac forms, \\$ and \\!,
+ *      optional braces on subscripts, °, leading-dot decimals, sets vs lists, swapped + terms,
+ *      \\pm written out as the two roots, and a trailing unit the prompt told the model to omit.
+ *      A juxtaposed factor such as (a+5)(b+2) is no longer eaten as trailing working.
  */
-export const SCORING_VERSION = 6;
+export const SCORING_VERSION = 7;
 /** Fixed `seed` field sent with every request (servers that honour it stay reproducible). */
 export const REQUEST_SEED = 1234;
 
@@ -1179,10 +1183,12 @@ export function normalizeAnswerRemainder(rest, { paren: dropParen = true } = {})
     if (next === r) break;
     r = next;
   }
-  r = r.replace(/\$+/g, " ").replace(/[\u2212\u2013]/g, "-");
+  r = r.replace(/\\\$/g, " ").replace(/\$+/g, " ").replace(/[\u2212\u2013]/g, "-");
   r = unwrapTexDelimiters(r);
   r = r.replace(/^[\s*_`]*(?:the\s+)?(?:final\s+)?(?:number|answer|result|total|value)\s+(?:is|=)\s*/i, "");
-  const paren = dropParen ? r.match(/\s*\(([^()]*)\)[\s*_`.]*$/) : null;
+  // Trailing working is separated by space: "540 (3*3*60)". A juxtaposed factor "(a+5)(b+2)"
+  // or a point "\\left(\\frac{3}{2}, -13\\right)" is the answer itself.
+  const paren = dropParen ? r.match(/\s+\(([^()]*)\)[\s*_`.]*$/) : null;
   if (
     paren &&
     r.slice(0, paren.index).trim() &&
@@ -1440,12 +1446,187 @@ function stripThousandsCommas(s) {
   return out;
 }
 
+const MATH_UNIT_RE =
+  /(?:inches|inch|cm|mm|meters?|feet|foot|ft|degrees?|cents?)(?:\^[23])?$/i;
+
+/** Walk `s`, tracking (), [] and {} depth. */
+function mathDepthWalk(s, onChar) {
+  let paren = 0;
+  let brack = 0;
+  let brace = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    const depth = paren + brack + brace;
+    if (onChar(c, i, depth) === false) return;
+    if (c === "(") paren += 1;
+    else if (c === ")" && paren) paren -= 1;
+    else if (c === "[") brack += 1;
+    else if (c === "]" && brack) brack -= 1;
+    else if (c === "{") brace += 1;
+    else if (c === "}" && brace) brace -= 1;
+  }
+}
+
+function splitTopLevel(s, sep) {
+  const parts = [];
+  let start = 0;
+  mathDepthWalk(s, (c, i, depth) => {
+    if (c === sep && depth === 0) {
+      parts.push(s.slice(start, i));
+      start = i + 1;
+    }
+  });
+  parts.push(s.slice(start));
+  return parts;
+}
+
+function findTopLevelPm(s) {
+  let at = -1;
+  mathDepthWalk(s, (c, i, depth) => {
+    if (depth === 0 && s.startsWith("\\pm", i)) {
+      at = i;
+      return false;
+    }
+  });
+  return at;
+}
+
+function isBinaryMinus(s, i) {
+  if (i <= 0) return false;
+  return /[A-Za-z0-9)}\]]$/.test(s.slice(0, i));
+}
+
+/** Split a sum into signed terms at depth 0: `3-13x` → `["3", "-13x"]`. */
+function splitSignedTerms(s) {
+  const terms = [];
+  let start = 0;
+  mathDepthWalk(s, (c, i, depth) => {
+    if (depth !== 0 || i === 0) return;
+    if (c === "+" || (c === "-" && isBinaryMinus(s, i))) {
+      terms.push(s.slice(start, i));
+      start = i;
+    }
+  });
+  terms.push(s.slice(start));
+  return terms.filter(Boolean);
+}
+
+function unwrapMathGroups(s) {
+  let r = s;
+  for (let i = 0; i < 4; i++) {
+    const set = r.match(/^\\\{([\s\S]*)\\\}$/) || r.match(/^\{([\s\S]*)\}$/);
+    if (set) {
+      r = set[1];
+      continue;
+    }
+    break;
+  }
+  return r;
+}
+
+function canonicalFracForms(r) {
+  let out = r;
+  for (let i = 0; i < 3; i++) {
+    out = out.replace(/\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, (m, a, b) =>
+      /^-?[\w.\\]+$/.test(a) && /^-?[\w.\\]+$/.test(b) ? `${a}/${b}` : m,
+    );
+  }
+  out = out.replace(/\\frac\s*\{([^{}]*)\}\s*(-?[\w.\\]+)/g, (m, a, b) => (/^-?[\w.\\]+$/.test(a) ? `${a}/${b}` : m));
+  out = out.replace(/\\frac\s*(-?[\w.\\]+)\s*\{([^{}]*)\}/g, (m, a, b) => (/^-?[\w.\\]+$/.test(b) ? `${a}/${b}` : m));
+  out = out.replace(/\\frac\s*(\d)\s*(\d)/g, "$1/$2");
+  return out;
+}
+
+function canonicalSqrtAndSubscripts(r) {
+  return r
+    .replace(/\\sqrt\s*\{([0-9A-Za-z])\}/g, "\\sqrt$1")
+    .replace(/\\sqrt\s*\{(\\[A-Za-z]+)\}/g, "\\sqrt$1")
+    .replace(/_\{([0-9A-Za-z])\}/g, "_$1")
+    .replace(/\^\{([0-9A-Za-z])\}/g, "^$1");
+}
+
+function stripTrailingUnitOrOrdinal(r) {
+  let out = r.replace(MATH_UNIT_RE, "");
+  out = out.replace(/^(-?\d+)\^?\{?(?:st|nd|rd|th)\}?(?:grade)?$/i, "$1");
+  return out || r;
+}
+
+/**
+ * Recurse into groups and sort swapped `+` / binary `-` terms. A top-level comma
+ * list or set is unordered; tuples, intervals and matrix rows keep their order.
+ * @param {string} s
+ * @param {{ asList?: boolean }} [opts]
+ */
+function canonicalMathExpr(s, { asList = false } = {}) {
+  if (/\\begin\{pmatrix\}/.test(s) || s.includes("\\\\")) return s;
+  const src = unwrapMathGroups(s);
+  if (asList) {
+    const commas = splitTopLevel(src, ",");
+    if (commas.length > 1) return commas.map((part) => canonicalMathExpr(part)).sort().join(",");
+  }
+  let r = "";
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    if (c === "(" || c === "[" || c === "{") {
+      const close = c === "(" ? ")" : c === "[" ? "]" : "}";
+      let depth = 1;
+      let j = i + 1;
+      while (j < src.length && depth > 0) {
+        if (src[j] === c) depth += 1;
+        else if (src[j] === close) depth -= 1;
+        j += 1;
+      }
+      if (depth !== 0) {
+        r += src.slice(i);
+        break;
+      }
+      r += c + canonicalMathExpr(src.slice(i + 1, j - 1)) + close;
+      i = j;
+      continue;
+    }
+    r += c;
+    i += 1;
+  }
+  const terms = splitSignedTerms(r);
+  if (terms.length > 1) {
+    r = terms
+      .map((term) => {
+        const sign = term.startsWith("+") ? "" : term.startsWith("-") ? "-" : "";
+        const body = term.replace(/^[+-]/, "");
+        return sign + canonicalMathExpr(body);
+      })
+      .sort()
+      .join("+")
+      .replace(/\+-/g, "-");
+  }
+  return r;
+}
+
+function expandPmList(s) {
+  const parts = splitTopLevel(unwrapMathGroups(s), ",");
+  /** @type {string[]} */
+  const out = [];
+  for (const part of parts) {
+    const at = findTopLevelPm(part);
+    if (at < 0) {
+      out.push(part);
+      continue;
+    }
+    const left = part.slice(0, at);
+    const right = part.slice(at + 3);
+    out.push(`${left}+${right}`, `${left}-${right}`);
+  }
+  return out.map((part) => canonicalMathExpr(part)).sort();
+}
+
 /**
  * MATH answers in one canonical form: \boxed, $, \left/\right, \text, \(…\), spaces, degree and
  * percent signs and a trailing period go; \dfrac/\tfrac become \frac and a simple \frac{a}{b}
  * becomes a/b; thousands commas inside a number go; a leading "x =" goes. Matrix `\\\\` row
- * breaks stay `\\\\` whether or not the reference wrote a space after them. Two numbers (plain
- * or a/b) compare by value.
+ * breaks stay `\\\\` whether or not the reference wrote a space after them. Equivalent dialect
+ * such as \\sqrt{2} / \\sqrt2, \\{3,5,7\\} / 3,5,7 and 9a+11 / 11+9a compare equal. Two numbers
+ * (plain or a/b) compare by value.
  * @param {string} s
  */
 export function normalizeMathAnswer(s) {
@@ -1465,26 +1646,50 @@ export function normalizeMathAnswer(s) {
     if (depth !== 0) break;
     r = r.slice(0, m.index) + r.slice(open, j - 1) + r.slice(j);
   }
-  r = r.replace(/\$/g, "").replace(/\\[dt]frac/g, "\\frac").replace(/\\left|\\right/g, "");
+  r = r.replace(/\\\$/g, "").replace(/\$/g, "").replace(/\\[dt]frac/g, "\\frac").replace(/\\left|\\right/g, "");
   // `\\\\[2pt]` is optional row spacing, not part of the value.
   r = r.replace(/\\\\\[[^\]]*\]/g, "\\\\");
   r = r.replace(/\\\\/g, MATH_ROW_BREAK);
   r = r.replace(/\\[,;!:]/g, "").replace(/\\ /g, " ");
   r = r.replace(new RegExp(MATH_ROW_BREAK, "g"), "\\\\");
-  r = r.replace(/\^\{?\\circ\}?/g, "").replace(/\\%|%/g, "").replace(/\\(?:cdot|times)/g, "*");
-  for (let i = 0; i < 3; i++) r = r.replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, (m, a, b) => (/^[\w.\\]+$/.test(a) && /^[\w.\\]+$/.test(b) ? `${a}/${b}` : m));
-  r = r.replace(/\\frac(\d)(\d)/g, "$1/$2");
-  r = stripThousandsCommas(r);
+  r = r.replace(/\^\{?\\circ\}?/g, "").replace(/°/g, "").replace(/\\%|%/g, "").replace(/\\(?:cdot|times)/g, "*");
+  r = canonicalFracForms(r);
+  r = canonicalSqrtAndSubscripts(r);
   r = r.replace(/\s+/g, "");
-  r = r.replace(/^[a-z]\s*=\s*/i, "").replace(/^[a-z]\\in/i, "").replace(/\.$/, "").replace(/^\((-?[\w./\\]+)\)$/, "$1");
+  r = stripThousandsCommas(r);
+  r = r.replace(/^[a-z]=/i, "").replace(/^[a-z]\\in/i, "").replace(/\.$/, "").replace(/^\((-?[\w./\\]+)\)$/, "$1");
   r = r.replace(/^\{(.*)\}$/, "$1");
+  if (/^-?\.\d+$/.test(r)) r = r.replace(/^(-?)\./, "$10.");
+  if (/^[A-Za-z]+$/.test(r)) r = r.toLowerCase();
+  r = stripTrailingUnitOrOrdinal(r);
+  r = canonicalMathExpr(r, { asList: true });
   return r;
 }
 
 function mathValue(s) {
-  const frac = s.match(/^(-?\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/);
+  const frac = s.match(/^(-?(?:\d+(?:\.\d+)?|\.\d+))\/(-?(?:\d+(?:\.\d+)?|\.\d+))$/);
   if (frac) return Number(frac[1]) / Number(frac[2]);
-  return /^-?\d+(?:\.\d+)?$/.test(s) ? Number(s) : null;
+  return /^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(s) ? Number(s) : null;
+}
+
+function mathFormsEqual(got, want) {
+  if (got !== "" && got === want) return true;
+  const a = mathValue(got);
+  const b = mathValue(want);
+  if (a != null && b != null && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b))) return true;
+  if (got.includes("\\pm") || want.includes("\\pm") || got.includes(",") || want.includes(",")) {
+    const left = expandPmList(got);
+    const right = expandPmList(want);
+    if (
+      left.length > 0 &&
+      left.length === right.length &&
+      (got.includes("\\pm") || want.includes("\\pm") || left.length > 1) &&
+      left.every((part, i) => part === right[i] || (mathValue(part) != null && mathValue(right[i]) != null && Math.abs(mathValue(part) - mathValue(right[i])) <= 1e-9 * Math.max(1, Math.abs(mathValue(right[i])))))
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** MATH-500: the last 'Answer:' line in canonical form against the reference. */
@@ -1493,13 +1698,7 @@ export function scoreMath(item, reply) {
   if (rest == null) return { ok: false, parsed: null, labeled: false };
   const got = normalizeMathAnswer(rest);
   const want = normalizeMathAnswer(item.expected);
-  let ok = got !== "" && got === want;
-  if (!ok) {
-    const a = mathValue(got);
-    const b = mathValue(want);
-    if (a != null && b != null) ok = Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
-  }
-  return { ok, parsed: got || null, labeled: true };
+  return { ok: mathFormsEqual(got, want), parsed: got || null, labeled: true };
 }
 
 export function scoreMmlu(item, reply) {
@@ -1636,3 +1835,4 @@ export function summarize(rows) {
   const overallPct = pcts.length ? Math.round((pcts.reduce((a, b) => a + b, 0) / pcts.length) * 10) / 10 : null;
   return { categories, overallPct };
 }
+
