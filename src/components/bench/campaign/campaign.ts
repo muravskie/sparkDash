@@ -1,12 +1,16 @@
 import type { DecodeBenchPromptType, QualityCategory } from "../../../api/types";
 import { DECODE_BENCH_TYPES } from "../../../shared/llmPrompts.js";
-import { backendLabel, preferRegistryEngine } from "../../../shared/llmBackends.js";
+import { engineLabel, preferRegistryEngine } from "../../../shared/llmBackends.js";
 import { QUALITY_CATEGORIES, QUALITY_DEFAULT_CATEGORIES, QUALITY_DEFAULT_LONG_ITEMS } from "../../../shared/qualityBench.js";
+import { SPRINT_CATEGORIES } from "../../../shared/qualitySprint.js";
+
+export { engineLabel };
 
 /** Decode start-context choices. 0 starts empty. */
 export const CAMPAIGN_DECODE_CONTEXTS = [0, 16384, 32768, 65536, 131072, 262144] as const;
-/** Prefill sizes the campaign form offers. 1k–128k is the full sweep. */
-export const CAMPAIGN_PREFILL_SIZES = [1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072] as const;
+/** Prefill sizes the campaign form offers. The full sweep stops at 128k; Sprint also selects 256k. */
+export const CAMPAIGN_PREFILL_SIZES = [1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144] as const;
+const CAMPAIGN_PREFILL_FULL = [1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072] as const;
 /** Every concurrency the decode bench accepts, through the 1–32 sweep. */
 export const CAMPAIGN_CONCURRENCIES = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32] as const;
 /** Long-recall sizes. The saved full run recorded 16k; 128k matches the top of the prefill sweep. */
@@ -15,17 +19,22 @@ export const CAMPAIGN_PROMPT_TYPES = DECODE_BENCH_TYPES;
 export const CAMPAIGN_LONG_RECALL_TOKENS = 16384;
 export const CAMPAIGN_QUALITY_CONCURRENCY = 4;
 
-/** "full" is the sweep preset. Headline and Detailed are result views, not run presets. */
-export type CampaignPreset = "full" | "custom";
-export type QualityCampaignProfile = "default" | "full" | "default-16k" | "recorded";
+/** "full" is the sweep preset. "sprint" is the short quality set plus a hard slice. */
+export type CampaignPreset = "full" | "sprint" | "custom";
+export type QualityCampaignProfile = "default" | "full" | "sprint" | "default-16k" | "recorded";
 export type CampaignView = "headline" | "detailed";
 export type ToolEvalTemplate = "short" | "regular" | "regular-hard" | "hard";
 export type CampaignStage = "decode" | "prefill" | "quality" | "tool-eval";
+/** Empty string leaves the field off the request, so the server uses its own default. */
+export type ReasoningEffort = "" | "low" | "medium" | "high" | "xhigh";
+export const REASONING_EFFORTS: readonly ReasoningEffort[] = ["", "low", "medium", "high", "xhigh"];
 
 export const CAMPAIGN_STAGES: readonly CampaignStage[] = ["decode", "prefill", "quality", "tool-eval"];
 
 export interface CampaignConfig {
   preset: CampaignPreset;
+  /** Sent on thinking quality items. Empty means model default. Older campaigns have none. */
+  reasoningEffort?: ReasoningEffort;
   decode: {
     thinking: boolean;
     temperature: number;
@@ -42,7 +51,7 @@ export interface CampaignConfig {
     longSizes?: number[];
     longItems?: number;
   };
-  toolEval: { template: ToolEvalTemplate };
+  toolEval: { template: ToolEvalTemplate; concurrency?: number };
 }
 
 export interface CampaignLevel {
@@ -79,11 +88,17 @@ export interface CampaignRun {
   sparkId: string;
   port: number;
   modelId: string | null;
+  /** Controller profile id, the same name the Models page lists. Null on older saved campaigns. */
+  profile: string | null;
   /** Engine name and version that served this run. Null on older saved campaigns. */
   engine: string | null;
+  /** Name typed in the campaign panel. Empty on older campaigns. */
+  label?: string;
   /** Remote host when the run is not on the Spark's own port. */
   host: string | null;
   tls: boolean;
+  /** Playground provider id when the run targets a hosted model. */
+  provider?: string | null;
   startedAt: number;
   completedAt: number | null;
   status: "running" | "completed" | "failed" | "stopped";
@@ -100,6 +115,16 @@ export interface ToolEvalOptions {
   short?: boolean;
   hardmode?: boolean;
   "hardmode-only"?: boolean;
+  parallel?: number;
+}
+
+export const CAMPAIGN_TOOL_CONCURRENCY_MAX = 64;
+
+/** Missing concurrency is 1, which is what campaigns saved before the field existed actually ran. */
+export function toolEvalConcurrency(toolEval: { concurrency?: number } | null | undefined): number {
+  const n = Number(toolEval?.concurrency);
+  if (!Number.isInteger(n) || n < 1) return 1;
+  return Math.min(CAMPAIGN_TOOL_CONCURRENCY_MAX, n);
 }
 
 const EMPTY_HEADLINES = (): CampaignHeadlines => ({
@@ -123,6 +148,7 @@ function sortedUnique(values: readonly number[]): number[] {
 export function fullSweepConfig(): CampaignConfig {
   return {
     preset: "full",
+    reasoningEffort: "",
     decode: {
       thinking: true,
       temperature: 0.7,
@@ -131,9 +157,28 @@ export function fullSweepConfig(): CampaignConfig {
       promptTypes: [...CAMPAIGN_PROMPT_TYPES],
       maxTokens: 400,
     },
-    prefill: { contextSizes: [...CAMPAIGN_PREFILL_SIZES] },
+    prefill: { contextSizes: [...CAMPAIGN_PREFILL_FULL] },
     quality: { profile: "full", longSizes: [131072], longItems: QUALITY_DEFAULT_LONG_ITEMS },
-    toolEval: { template: "regular-hard" },
+    toolEval: { template: "regular-hard", concurrency: 4 },
+  };
+}
+
+/** Short quality headline plus the hard slice, full hard-mode tool eval, and a short decode/prefill sweep. */
+export function sprintConfig(): CampaignConfig {
+  return {
+    preset: "sprint",
+    reasoningEffort: "",
+    decode: {
+      thinking: true,
+      temperature: 0.7,
+      concurrencies: [1, 4, 8, 12],
+      contextTokens: 0,
+      promptTypes: ["prose", "code", "json"],
+      maxTokens: 400,
+    },
+    prefill: { contextSizes: [...CAMPAIGN_PREFILL_SIZES] },
+    quality: { profile: "sprint", longSizes: [262144], longItems: QUALITY_DEFAULT_LONG_ITEMS },
+    toolEval: { template: "regular-hard", concurrency: 4 },
   };
 }
 
@@ -154,20 +199,24 @@ function qualityStamp(quality: CampaignConfig["quality"]): string {
 
 export function qualityCategories(profile: QualityCampaignProfile): QualityCategory[] {
   if (profile === "full") return [...QUALITY_CATEGORIES] as QualityCategory[];
+  if (profile === "sprint") return [...SPRINT_CATEGORIES] as QualityCategory[];
   const base = [...QUALITY_DEFAULT_CATEGORIES] as QualityCategory[];
   return profile === "default-16k" ? [...base, "long"] : base;
 }
 
-export function toolEvalOptions(template: ToolEvalTemplate): ToolEvalOptions {
-  if (template === "short") return { short: true, seed: 42 };
-  if (template === "regular-hard") return { hardmode: true, seed: 42 };
-  if (template === "hard") return { "hardmode-only": true, seed: 42 };
-  return { seed: 42 };
+export function toolEvalOptions(template: ToolEvalTemplate, concurrency = 1): ToolEvalOptions {
+  const parallel = toolEvalConcurrency({ concurrency });
+  const base: ToolEvalOptions = { seed: 42, ...(parallel > 1 ? { parallel } : {}) };
+  if (template === "short") return { ...base, short: true };
+  if (template === "regular-hard") return { ...base, hardmode: true };
+  if (template === "hard") return { ...base, "hardmode-only": true };
+  return base;
 }
 
 /** Knobs that must match before two campaigns share a headline. Preset name is not one of them. */
 export function campaignSignature(config: CampaignConfig): string {
   return JSON.stringify({
+    reasoningEffort: config.reasoningEffort || "",
     decode: {
       thinking: config.decode.thinking,
       temperature: config.decode.temperature,
@@ -178,11 +227,12 @@ export function campaignSignature(config: CampaignConfig): string {
     },
     prefill: { contextSizes: sortedUnique(config.prefill.contextSizes) },
     quality: qualityStamp(config.quality),
-    toolEval: config.toolEval.template,
+    toolEval: { template: config.toolEval.template, concurrency: toolEvalConcurrency(config.toolEval) },
   });
 }
 
 export type CampaignDiffField =
+  | "reasoningEffort"
   | "decode.thinking"
   | "decode.temperature"
   | "decode.concurrencies"
@@ -191,10 +241,12 @@ export type CampaignDiffField =
   | "decode.maxTokens"
   | "prefill.context"
   | "quality.profile"
-  | "toolEval.template";
+  | "toolEval.template"
+  | "toolEval.concurrency";
 
 export function campaignDiffs(a: CampaignConfig, b: CampaignConfig): CampaignDiffField[] {
   const out: CampaignDiffField[] = [];
+  if ((a.reasoningEffort || "") !== (b.reasoningEffort || "")) out.push("reasoningEffort");
   if (a.decode.thinking !== b.decode.thinking) out.push("decode.thinking");
   if (a.decode.temperature !== b.decode.temperature) out.push("decode.temperature");
   if (sortedUnique(a.decode.concurrencies).join() !== sortedUnique(b.decode.concurrencies).join()) out.push("decode.concurrencies");
@@ -204,6 +256,7 @@ export function campaignDiffs(a: CampaignConfig, b: CampaignConfig): CampaignDif
   if (sortedUnique(a.prefill.contextSizes).join() !== sortedUnique(b.prefill.contextSizes).join()) out.push("prefill.context");
   if (qualityStamp(a.quality) !== qualityStamp(b.quality)) out.push("quality.profile");
   if (a.toolEval.template !== b.toolEval.template) out.push("toolEval.template");
+  if (toolEvalConcurrency(a.toolEval) !== toolEvalConcurrency(b.toolEval)) out.push("toolEval.concurrency");
   return out;
 }
 
@@ -245,15 +298,6 @@ export function newCampaignId(now = Date.now(), rand = Math.random): string {
   return `camp-${now.toString(36)}-${suffix}`;
 }
 
-/** Name and version together. A version already inside the name is not repeated. */
-export function engineLabel(backend: string | null | undefined, version?: string | null): string | null {
-  const name = backendLabel(backend);
-  const ver = version?.trim() || "";
-  if (!name) return ver || null;
-  if (!ver || name.includes(ver)) return name;
-  return `${name} ${ver}`;
-}
-
 /**
  * A quality measurement that recorded a version replaces a label copied from
  * whatever was serving the port. A probe that only names a backend, such as
@@ -266,9 +310,152 @@ export function campaignEngine(
   return preferRegistryEngine(stored, record);
 }
 
-export function campaignTitle(run: Pick<CampaignRun, "modelId" | "engine">): string {
-  if (run.modelId && run.engine) return `${run.modelId} · ${run.engine}`;
-  return run.modelId || run.engine || "";
+/**
+ * Percent for a quality category row. Divergence has no pass rate; its percentage is the
+ * share of stored replies that terminated.
+ */
+export function categoryScorePct(
+  category: string,
+  summary: { pct?: number | null; passed?: number; scored?: number; total?: number; divergence?: { terminatedPct?: number | null } | null } | null | undefined,
+): number | null {
+  if (!summary) return null;
+  if (category === "divergence") {
+    const terminated = summary.divergence?.terminatedPct;
+    if (terminated != null && Number.isFinite(terminated)) return terminated;
+  }
+  if (summary.pct != null && Number.isFinite(summary.pct)) return summary.pct;
+  const scored = summary.scored ?? summary.total ?? 0;
+  if (scored > 0 && summary.passed != null && Number.isFinite(summary.passed)) {
+    return Math.round((summary.passed / scored) * 1000) / 10;
+  }
+  return null;
+}
+
+/** The failed Flash-Next campaign from the 2026-11-22 dashboard restart, 1:20:24 PM. */
+const RETIRED_DECODE = "ed299200-14fd-46f9-969b-77ccf2a85ee5";
+const RETIRED_START = Date.parse("2026-11-22T21:20:24.525Z");
+
+export function isRetiredCampaign(run: Pick<CampaignRun, "status" | "startedAt" | "jobs" | "error" | "profile" | "modelId" | "engine">): boolean {
+  if (run.jobs?.decode === RETIRED_DECODE) return true;
+  if (run.status !== "failed" && run.status !== "stopped") return false;
+  if (/server restarted while the benchmark was running/i.test(run.error ?? "")) return true;
+  const start = Number(run.startedAt);
+  if (!Number.isFinite(start) || Math.abs(start - RETIRED_START) > 120_000) return false;
+  const name = `${run.profile ?? ""} ${run.modelId ?? ""} ${run.engine ?? ""}`;
+  return /fp4-az|flash-next|qwen3\.8-flash/i.test(name) || name.trim() === "";
+}
+
+export function normalizeCampaignLabel(value: unknown): string {
+  return typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+}
+
+export function normalizeReasoningEffort(value: unknown): ReasoningEffort {
+  return value === "low" || value === "medium" || value === "high" || value === "xhigh" ? value : "";
+}
+
+/** Literal i18n keys. Empty effort is the model default. */
+export function reasoningEffortLabel(effort: string | null | undefined, t: (key: string) => string): string {
+  if (effort === "low") return t("campaign.effort.low");
+  if (effort === "medium") return t("campaign.effort.medium");
+  if (effort === "high") return t("campaign.effort.high");
+  if (effort === "xhigh") return t("campaign.effort.xhigh");
+  return t("campaign.effort.default");
+}
+
+const SECTION_KEY = "sparkdash.campaign.sections";
+
+/** Open unless this section was closed on a previous visit. */
+export function campaignSectionOpen(id: string): boolean {
+  try {
+    const raw = localStorage.getItem(SECTION_KEY);
+    if (!raw) return true;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return typeof parsed[id] === "boolean" ? parsed[id] : true;
+  } catch {
+    return true;
+  }
+}
+
+export function rememberCampaignSection(id: string, open: boolean) {
+  try {
+    const raw = localStorage.getItem(SECTION_KEY);
+    const parsed = raw ? JSON.parse(raw) as Record<string, unknown> : {};
+    localStorage.setItem(SECTION_KEY, JSON.stringify({ ...parsed, [id]: open }));
+  } catch {
+    /* private mode */
+  }
+}
+
+/** Oldest first. Equal start times stay in id order so the numbers do not swap. */
+export function campaignOrder<T extends { id: string; startedAt: number }>(runs: readonly T[]): T[] {
+  return [...runs].sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id));
+}
+
+/** `mm/dd HH:mm` in local time. */
+export function campaignWhen(ts: number): string {
+  const d = new Date(ts);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+export type RankMark = "best" | "second" | "worst";
+
+/** Best, second-best, and worst finite values. Ties share a mark. One distinct value is unmarked. */
+export function rankColumn(values: readonly (number | null | undefined)[], higherBetter = true): Array<RankMark | null> {
+  const finite = values.map((value) => (typeof value === "number" && Number.isFinite(value) ? value : null));
+  const unique = [...new Set(finite.filter((value): value is number => value != null))].sort((a, b) => higherBetter ? b - a : a - b);
+  if (unique.length < 2) return finite.map(() => null);
+  const best = unique[0];
+  const second = unique.length >= 3 ? unique[1] : null;
+  const worst = unique[unique.length - 1];
+  return finite.map((value) => {
+    if (value == null) return null;
+    if (value === best) return "best";
+    if (second != null && value === second) return "second";
+    if (value === worst) return "worst";
+    return null;
+  });
+}
+
+/** Keep at most `max` characters. A longer name keeps the full string for a tooltip. */
+export function clipChars(value: string, max = 25): string {
+  if (value.length <= max) return value;
+  return `${value.slice(0, max - 1)}…`;
+}
+
+/** Aggregate tok/s for one prompt type at concurrency 1. */
+export function decodeTypeAtOne(levels: readonly CampaignLevel[], type: string): number | null {
+  const hit = levels.find((row) => row.type === type && row.concurrency === 1);
+  return hit && Number.isFinite(hit.aggregate) ? hit.aggregate : null;
+}
+
+/** Code-prompt aggregate tok/s at concurrency 1. */
+export function decodeCodeAtOne(levels: readonly CampaignLevel[]): number | null {
+  return decodeTypeAtOne(levels, "code");
+}
+
+/** Prose-prompt aggregate tok/s at concurrency 1. */
+export function decodeProseAtOne(levels: readonly CampaignLevel[]): number | null {
+  return decodeTypeAtOne(levels, "prose");
+}
+
+/** JSON-prompt aggregate tok/s at concurrency 1. */
+export function decodeJsonAtOne(levels: readonly CampaignLevel[]): number | null {
+  return decodeTypeAtOne(levels, "json");
+}
+
+/** Prefill tok/s at 1k tokens. */
+export function prefillAt1k(rows: readonly CampaignPrefillRow[]): number | null {
+  const hit = rows.find((row) => row.tokens === 1024);
+  return hit && Number.isFinite(hit.tps) ? hit.tps : null;
+}
+
+export function campaignTitle(run: Pick<CampaignRun, "modelId" | "engine"> & { profile?: string | null; label?: string | null }): string {
+  const name = run.profile || run.modelId;
+  const base = name && run.engine ? `${name} · ${run.engine}` : name || run.engine || "";
+  const label = normalizeCampaignLabel(run.label);
+  if (!label) return base;
+  return base ? `${label} · ${base}` : label;
 }
 
 export interface RegistryProfile {
@@ -285,13 +472,21 @@ export function registryProfile(
   return hit?.name && hit.engine ? { name: hit.name, engine: hit.engine } : null;
 }
 
-/** The running registry profile on this port. A stopped profile that shares the port is not serving. */
 export function registryEngine(
   models: readonly { endpoint: string | null; runtime: string; engine: string | null }[],
   port: number,
 ): string | null {
-  const hit = models.find((model) => model.runtime === "running" && model.engine && portOf(model.endpoint) === port);
-  return hit?.engine ?? null;
+  return registryProfile(models, port)?.engine ?? null;
+}
+
+/** The Models-page name for an engine string that belongs to exactly one profile. */
+export function profileForEngine(
+  models: readonly { name: string; engine: string | null }[],
+  engine: string | null | undefined,
+): string | null {
+  if (!engine) return null;
+  const hits = models.filter((model) => model.engine === engine && model.name);
+  return hits.length === 1 ? hits[0].name : null;
 }
 
 function portOf(endpoint: string | null): number | null {
@@ -308,9 +503,12 @@ export function createCampaign(input: {
   sparkId: string;
   port: number;
   modelId: string | null;
+  profile?: string | null;
   engine?: string | null;
+  label?: string | null;
   host?: string | null;
   tls?: boolean;
+  provider?: string | null;
   config: CampaignConfig;
   now?: number;
 }): CampaignRun {
@@ -319,9 +517,12 @@ export function createCampaign(input: {
     sparkId: input.sparkId,
     port: input.port,
     modelId: input.modelId,
+    profile: input.profile ?? null,
     engine: input.engine ?? null,
+    label: normalizeCampaignLabel(input.label),
     host: input.host ?? null,
     tls: input.tls === true,
+    provider: input.provider ?? null,
     startedAt: input.now ?? Date.now(),
     completedAt: null,
     status: "running",

@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import "../../../styles/benchpages.css";
 import type { HistoryRow } from "./historyRows";
 import { useTranslation } from "react-i18next";
@@ -9,22 +10,39 @@ export function PageLayout({
   config,
   runBar,
   stacked = false,
+  collapsible = false,
   children,
 }: {
   config: ReactNode;
   runBar?: ReactNode;
   /** Configuration on top, full width, with the results below (instead of a side column). */
   stacked?: boolean;
+  /** Collapse the configuration to a pill in the page header. Starts expanded. */
+  collapsible?: boolean;
   children: ReactNode;
 }) {
   const { t } = useTranslation("benchmarks");
+  const [open, setOpen] = useState(true);
+  const [headerTools, setHeaderTools] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!collapsible) return;
+    setHeaderTools(document.querySelector<HTMLElement>(".bench-page .page-head__tools"));
+  }, [collapsible]);
+  const pill = collapsible ? (
+    <button type="button" className="bp-config__pill" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+      {t("pageParts.configuration")}
+    </button>
+  ) : null;
   return (
-    <div className={`bp-grid${stacked ? " bp-grid--stacked" : ""}`}>
-      <section className="panel bp-config" aria-label={t("pageParts.runConfiguration")}>
-        <div className="eyebrow">{t("pageParts.configuration")}</div>
-        {config}
-        {runBar ? <div className="bp-runbar">{runBar}</div> : null}
-      </section>
+    <div className={`bp-grid${stacked ? " bp-grid--stacked" : ""}${collapsible && !open ? " bp-grid--config-shut" : ""}`}>
+      {pill && headerTools ? createPortal(pill, headerTools) : null}
+      {open || !collapsible ? (
+        <section className="panel bp-config" aria-label={t("pageParts.runConfiguration")}>
+          {pill && !headerTools ? pill : <div className="eyebrow">{t("pageParts.configuration")}</div>}
+          {config}
+          {runBar ? <div className="bp-runbar">{runBar}</div> : null}
+        </section>
+      ) : null}
       <div className="bp-main">{children}</div>
     </div>
   );

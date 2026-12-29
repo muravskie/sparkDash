@@ -159,12 +159,34 @@
   "campaign": {
     "presets": "运行设置",
     "fullSweep": "完整扫描",
-    "fullSweepHelp": "开启思考，并发 1–32，预填充 1k–128k，完整质量套件，以及常规 + 困难工具评测。摘要和详细是结果的两种看法。",
+    "fullSweepHelp": "开启思考，并发 1–32，预填充 1k–128k，完整质量套件，以及并发 4 的常规 + 困难工具评测。摘要和详细是结果的两种看法。",
+    "sprint": "短程",
+    "sprintHelp": "开启思考，并发 1、4、8、12，空起始上下文，散文、代码和 JSON，预填充 1k–256k，短质量集及其单独计分的困难切片，256k 长上下文回忆，以及并发 4 的常规 + 困难工具评测。",
     "headline": "摘要",
     "detailed": "详细",
+    "table": "组合评测表",
+    "tableHint": "每次组合评测占一行，从最早开始编号。下面详细表的列使用同一编号。",
+    "colWhen": "时间",
+    "colModel": "模型",
+    "colEngine": "引擎",
+    "colCode1": "代码 ×1",
+    "colProse1": "散文 ×1",
+    "colJson1": "JSON ×1",
+    "colPrefill1k": "预填充 1k",
+    "colQualityScore": "质量",
+    "colToolScore": "工具",
+    "colStatus": "状态",
+    "colArchive": "归档",
+    "archiveRun": "归档组合评测 {{n}}",
+    "archivedHidden": "已归档的组合评测已隐藏。勾选“显示已归档”即可查看。",
+    "cellDecode": "合计 tok/s，然后是单流 tok/s · TTFT 毫秒",
+    "cellPrefill": "tok/s · TTFT 毫秒",
+    "cellQuality": "百分比，然后是通过数",
     "view": "结果视图",
     "results": "结果",
     "custom": "自定义设置。只有旋钮相同的两次组合评测才会配对摘要差值。详细视图仍会列出两次运行。",
+    "label": "标签",
+    "labelPlaceholder": "显示在组合评测名称中",
     "thinking": "思考",
     "reasoningEffort": "推理强度",
     "effort": {
@@ -191,6 +213,8 @@
     "qualitySprint": "短程",
     "qualitySprintHelp": "分词器和指令遵循完整保留，其余生成类别只取一小段，外加 256k 回忆。困难切片也会跑，分数记在摘要旁边，不计入摘要。",
     "qualityHardSlice": "困难切片",
+    "toolConcurrency": "并发",
+    "toolConcurrencyHint": "同时运行的工具评测场景数。默认是 4。",
     "qualityRecorded": "已记录的套件",
     "longRecall": "长上下文回忆",
     "longRecallHelp": "已保存的完整运行记录的长上下文回忆是 16k。32k 及以上是更大的长度；完整扫描预设使用 128k，与预填充扫描的上限一致。",
@@ -282,6 +306,7 @@
     "waitingTool": "工具评测仍在运行",
     "waitingToolBody": "这次的解码、预填充和质量结果已保存。工具评测结束后，它们会一起成为这次组合评测。工具评测不会被取消。",
     "diff": {
+      "reasoningEffort": "推理强度",
       "decodeThinking": "解码思考开关",
       "decodeTemperature": "解码温度",
       "decodeConcurrency": "解码并发",
@@ -290,7 +315,8 @@
       "decodeMaxTokens": "解码最大 token 数",
       "prefillContext": "预填充上下文长度",
       "qualityProfile": "质量配置",
-      "toolProfile": "工具评测配置"
+      "toolProfile": "工具评测配置",
+      "toolConcurrency": "工具评测并发"
     }
   }
 }

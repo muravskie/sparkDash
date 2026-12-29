@@ -2,15 +2,28 @@ import { describe, expect, it } from "vitest";
 import {
   campaignDiffs,
   campaignEngine,
+  campaignOrder,
+  campaignSectionOpen,
   campaignTitle,
+  rememberCampaignSection,
+  campaignWhen,
+  clipChars,
+  decodeCodeAtOne,
+  decodeJsonAtOne,
+  decodeProseAtOne,
+  rankColumn,
+  prefillAt1k,
+  categoryScorePct,
+  isRetiredCampaign,
   campaignsComparable,
   createCampaign,
   engineLabel,
-  registryEngine,
+  profileForEngine,
   registryProfile,
   dedupeCampaigns,
   formatSectionDuration,
   fullSweepConfig,
+  sprintConfig,
   headlinesFromJobs,
   qualityCategories,
   toolEvalOptions,
@@ -35,6 +48,48 @@ function client(partial: Partial<CampaignClient> = {}): CampaignClient {
   return merged;
 }
 
+describe("campaign sections", () => {
+  it("remembers a closed section after the page is left", () => {
+    localStorage.clear();
+    expect(campaignSectionOpen("decode")).toBe(true);
+    rememberCampaignSection("decode", false);
+    expect(campaignSectionOpen("decode")).toBe(false);
+    expect(campaignSectionOpen("prefill")).toBe(true);
+  });
+});
+
+describe("campaign order", () => {
+  it("numbers from the oldest and breaks ties by id", () => {
+    const order = campaignOrder([
+      { id: "b", startedAt: 20 },
+      { id: "c", startedAt: 10 },
+      { id: "a", startedAt: 10 },
+    ]);
+    expect(order.map((run) => run.id)).toEqual(["a", "c", "b"]);
+  });
+
+  it("formats the roster time as mm/dd HH:mm and clips the engine to 25 characters", () => {
+    const when = campaignWhen(Date.UTC(2026, 10, 30, 22, 5));
+    expect(when).toMatch(/^\d{2}\/\d{2} \d{2}:\d{2}$/);
+    expect(clipChars("vLLM 0.19.0-extra-long-name", 25)).toHaveLength(25);
+    expect(clipChars("vLLM 0.19.0")).toBe("vLLM 0.19.0");
+    expect(decodeCodeAtOne([{ type: "prose", concurrency: 1, aggregate: 10 }, { type: "code", concurrency: 1, aggregate: 22 }])).toBe(22);
+    expect(decodeCodeAtOne([{ type: "code", concurrency: 2, aggregate: 40 }])).toBeNull();
+    expect(decodeProseAtOne([{ type: "prose", concurrency: 1, aggregate: 10 }, { type: "code", concurrency: 1, aggregate: 22 }])).toBe(10);
+    expect(decodeJsonAtOne([{ type: "json", concurrency: 1, aggregate: 18 }, { type: "json", concurrency: 4, aggregate: 40 }])).toBe(18);
+    expect(decodeJsonAtOne([{ type: "code", concurrency: 1, aggregate: 22 }])).toBeNull();
+    expect(prefillAt1k([{ tokens: 1024, tps: 400 }, { tokens: 131072, tps: 90 }])).toBe(400);
+  });
+
+  it("marks the best, second-best, and worst value in one row of campaigns", () => {
+    expect(rankColumn([10, 40, 40, 25, null, 5])).toEqual([null, "best", "best", "second", null, "worst"]);
+    expect(rankColumn([10, 40, 25, 5])).toEqual([null, "best", "second", "worst"]);
+    expect(rankColumn([3, 1, 2], false)).toEqual(["worst", "best", "second"]);
+    expect(rankColumn([8, 8, null])).toEqual([null, null, null]);
+    expect(rankColumn([1, 9])).toEqual(["worst", "best"]);
+  });
+});
+
 describe("campaign config", () => {
   it("describes the full sweep, not a short preset", () => {
     const config = fullSweepConfig();
@@ -44,8 +99,18 @@ describe("campaign config", () => {
     expect(config.quality).toMatchObject({ profile: "full", longSizes: [131072] });
     expect(qualityCategories("full")).toEqual(expect.arrayContaining(["long", "math500", "tokenizer", "fidelity", "divergence"]));
     expect(qualityCategories("default")).not.toContain("long");
-    expect(config.toolEval.template).toBe("regular-hard");
+    expect(config.toolEval).toEqual({ template: "regular-hard", concurrency: 4 });
     expect(toolEvalOptions("regular-hard")).toEqual({ hardmode: true, seed: 42 });
+    expect(toolEvalOptions("regular-hard", 4)).toEqual({ hardmode: true, seed: 42, parallel: 4 });
+    const sprint = sprintConfig();
+    expect(sprint.preset).toBe("sprint");
+    expect(sprint.decode.concurrencies).toEqual([1, 4, 8, 12]);
+    expect(sprint.decode.contextTokens).toBe(0);
+    expect(sprint.decode.promptTypes).toEqual(["prose", "code", "json"]);
+    expect(sprint.prefill.contextSizes).toEqual([1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144]);
+    expect(sprint.quality).toMatchObject({ profile: "sprint", longSizes: [262144] });
+    expect(sprint.toolEval).toEqual({ template: "regular-hard", concurrency: 4 });
+    expect(campaignDiffs(config, sprint).sort()).toEqual(["decode.concurrencies", "decode.context", "decode.promptTypes", "prefill.context", "quality.profile"].sort());
     expect(toolEvalOptions("regular")).toEqual({ seed: 42 });
     expect(toolEvalOptions("short")).toEqual({ short: true, seed: 42 });
     expect(toolEvalOptions("hard")).toEqual({ "hardmode-only": true, seed: 42 });
@@ -73,20 +138,32 @@ describe("campaign config", () => {
     expect(engineLabel("tensorfold", "zig-db28187")).toBe("TensorFold zig-db28187");
     expect(engineLabel("vLLM 0.30.0", "0.30.0")).toBe("vLLM 0.30.0");
     expect(engineLabel("tensorfold", null)).toBe("TensorFold");
-    const run = createCampaign({ sparkId: "s", port: 8000, modelId: "Qwen3.8-Flash-Next", engine: "TensorFold zig-db28187", config: fullSweepConfig(), now: 1 });
-    expect(campaignTitle(run)).toBe("Qwen3.8-Flash-Next · TensorFold zig-db28187");
-    expect(registryEngine([
-      { endpoint: "http://spark.local:8000/v1", runtime: "exited", engine: "vLLM 0.30.0" },
-      { endpoint: "http://spark.local:8000/v1", runtime: "running", engine: "TensorFold zig-db28187" },
-    ], 8000)).toBe("TensorFold zig-db28187");
-    expect(registryProfile([
+    expect(engineLabel("bare", null)).toBe("BARE");
+    expect(engineLabel("bare", "0.4.0")).toBe("BARE 0.4.0");
+    const run = createCampaign({ sparkId: "s", port: 8000, modelId: "Qwen3.8-Flash-Next", profile: "qwen3.8-flash-next-fp4-az", engine: "vLLM 0.32.0", config: fullSweepConfig(), now: 1 });
+    expect(campaignTitle(run)).toBe("qwen3.8-flash-next-fp4-az · vLLM 0.32.0");
+    expect(campaignTitle({ ...run, label: "  low effort  " })).toBe("low effort · qwen3.8-flash-next-fp4-az · vLLM 0.32.0");
+    expect(fullSweepConfig().reasoningEffort).toBe("");
+    const models = [
       { name: "qwen3.8-flash-next", endpoint: "http://spark.local:8000/v1", runtime: "exited", engine: "vLLM 0.30.0" },
       { name: "qwen3.8-flash-next-fp4-az", endpoint: "http://spark.local:8000/v1", runtime: "running", engine: "vLLM 0.32.0" },
-    ], 8000)).toEqual({ name: "qwen3.8-flash-next-fp4-az", engine: "vLLM 0.32.0" });
+    ];
+    expect(registryProfile(models, 8000)).toEqual({ name: "qwen3.8-flash-next-fp4-az", engine: "vLLM 0.32.0" });
+    expect(profileForEngine(models, "vLLM 0.30.0")).toBe("qwen3.8-flash-next");
     expect(campaignEngine("TensorFold zig-db28187", { backend: "vllm", engineVersion: "0.30.0" })).toBe("vLLM 0.30.0");
     expect(campaignEngine(null, { backend: "vllm", engineVersion: "0.30.0" })).toBe("vLLM 0.30.0");
     expect(campaignEngine("TensorFold zig-db28187", { backend: "tensorfold", engineVersion: null })).toBe("TensorFold zig-db28187");
-    expect(campaignEngine("spark.cu v11-lossless 5776b4a", { backend: "vllm", engineVersion: null })).toBe("spark.cu v11-lossless 5776b4a");
+    expect(campaignEngine("TandemEngine 0.16.0", { backend: "vllm", engineVersion: null })).toBe("TandemEngine 0.16.0");
+    expect(campaignEngine("vLLM", { backend: "vllm", engineVersion: null })).toBe("vLLM");
+    expect(categoryScorePct("math500", { pct: 93.1, passed: 465, scored: 500 })).toBe(93.1);
+    expect(categoryScorePct("divergence", { pct: null, passed: 107, scored: 107, total: 120, divergence: { terminatedPct: 89.9 } })).toBe(89.9);
+    expect(categoryScorePct("divergence", { pct: null, passed: 107, scored: 107 })).toBe(100);
+    const failed = createCampaign({ sparkId: "s", port: 8000, modelId: "Qwen/Qwen3.8-Flash-Next", profile: "qwen3.8-flash-next-fp4-az", engine: "vLLM 0.32.0", config: fullSweepConfig(), now: Date.parse("2026-11-22T21:20:24.525Z") });
+    failed.status = "failed";
+    failed.jobs.decode = "ed299200-14fd-46f9-969b-77ccf2a85ee5";
+    expect(isRetiredCampaign(failed)).toBe(true);
+    const kept = { ...failed, status: "completed" as const, jobs: { decode: "other" } };
+    expect(isRetiredCampaign(kept)).toBe(false);
   });
 
   it("does not pair a full sweep with a shorter custom run", () => {
@@ -98,6 +175,7 @@ describe("campaign config", () => {
     };
     expect(campaignsComparable(full, shorter)).toBe(false);
     expect(campaignDiffs(full, shorter)).toEqual(["decode.concurrencies", "quality.profile"]);
+    expect(campaignDiffs(full, { ...full, reasoningEffort: "low" })).toEqual(["reasoningEffort"]);
   });
 
   it("reads the four headline numbers from the child jobs", () => {
@@ -133,6 +211,18 @@ describe("campaign runner", () => {
     expect(done.status).toBe("failed");
     expect(done.error).toBe("busy:decode");
     expect(starts).toBe(0);
+  });
+
+  it("skips tool eval when the run targets a hosted provider", async () => {
+    const hosted = createCampaign({ sparkId: "s", port: 8000, modelId: "openai/gpt-4o-mini", provider: "openrouter", config: fullSweepConfig(), now: 2 });
+    let tool = 0;
+    const done = await runCampaign(hosted, client({
+      startToolEval: async () => { tool += 1; return "t"; },
+    }), { sleep: async () => {}, isStopped: () => false, onUpdate: () => {} });
+    expect(tool).toBe(0);
+    expect(done.status).toBe("completed");
+    expect(done.jobs.toolEval).toBeUndefined();
+    expect(done.provider).toBe("openrouter");
   });
 
   it("runs the four benchmarks in order and keeps their ids", async () => {

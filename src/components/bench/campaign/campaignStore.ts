@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { dedupeCampaigns, type CampaignRun } from "./campaign";
+import { dedupeCampaigns, isRetiredCampaign, type CampaignRun } from "./campaign";
 
 const STORAGE_KEY = "sparkdash.bench.campaigns";
 const MAX_RUNS = 30;
@@ -15,9 +15,9 @@ function load(): CampaignRun[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    const parsedRuns = parsed.filter(isRun);
+    const parsedRuns = parsed.filter(isRun).filter((run) => !isRetiredCampaign(run));
     const next = dedupeCampaigns(parsedRuns).slice(0, MAX_RUNS);
-    trimmed = next.length !== parsedRuns.length;
+    trimmed = next.length !== parsed.filter(isRun).length;
     return next;
   } catch {
     return [];
@@ -51,6 +51,15 @@ export function campaignById(id: string): CampaignRun | null {
 }
 
 export function upsertCampaign(run: CampaignRun) {
+  if (isRetiredCampaign(run)) {
+    const next = runs.filter((item) => item.id !== run.id && !isRetiredCampaign(item));
+    if (next.length !== runs.length) {
+      runs = next;
+      save();
+      emit();
+    }
+    return;
+  }
   const rest = runs.filter((item) => item.id !== run.id && !(run.jobs.decode && item.jobs.decode === run.jobs.decode));
   runs = [run, ...rest].slice(0, MAX_RUNS);
   save();

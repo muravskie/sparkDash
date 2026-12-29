@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { SparkSnapshot } from "../../../api/types";
 import { formatContextSize } from "../../../shared/prefillBench.js";
 import { BenchTargetFrame, type BenchTargetProps } from "../sparkdash/BenchTargetFrame";
-import { PageCard, PageEmpty, PageLayout } from "../sparkdash/pageParts";
+import { PageCard, PageEmpty, PageLayout, ShowArchivedCheck } from "../sparkdash/pageParts";
+import { useBenchArchive, visibleArchived } from "../sparkdash/benchArchive";
 import {
   CAMPAIGN_CONCURRENCIES,
   CAMPAIGN_DECODE_CONTEXTS,
@@ -14,32 +15,37 @@ import {
   asCustom,
   campaignDiffs,
   campaignEngine,
+  campaignOrder,
   campaignTitle,
   campaignsComparable,
   createCampaign,
   engineLabel,
-  registryEngine,
+  profileForEngine,
+  registryProfile,
+  campaignSectionOpen,
   fullSweepConfig,
+  sprintConfig,
+  toolEvalConcurrency,
+  CAMPAIGN_TOOL_CONCURRENCY_MAX,
+  reasoningEffortLabel,
+  rememberCampaignSection,
+  REASONING_EFFORTS,
   type CampaignConfig,
+  type ReasoningEffort,
   type CampaignDiffField,
   type CampaignRun,
   type CampaignStage,
-  type CampaignView,
   type ToolEvalTemplate,
 } from "./campaign";
-import { CampaignCompare, CampaignReport } from "./campaignReport";
+import { CampaignCompare, CampaignMatrix } from "./campaignReport";
 import { remoteOf } from "./campaignClient";
 import { kickCampaign, requestCampaignStop, resumeRunningCampaigns } from "./campaignSession";
 import { listDecodeBench, listPrefillBench, listQualityBench, fetchToolEvalRuns } from "../../../api/client";
 import { fetchModels } from "../../models/api";
-import { adoptFinishedCampaign } from "./campaignAdopt";
+import { adoptFinishedCampaign, backfillCampaigns } from "./campaignAdopt";
 import { listCampaigns, upsertCampaign, useCampaigns } from "./campaignStore";
 
 const TOOL_TEMPLATES: ToolEvalTemplate[] = ["short", "regular", "regular-hard", "hard"];
-
-function num(value: number | null): string {
-  return value == null ? "—" : value.toFixed(1);
-}
 
 function toggleNumber(list: number[], value: number): number[] {
   const next = list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
@@ -48,7 +54,7 @@ function toggleNumber(list: number[], value: number): number[] {
 
 export function CampaignPage({ spark, benchShareImage = false }: { spark: SparkSnapshot | null; benchShareImage?: boolean }) {
   return (
-    <BenchTargetFrame spark={spark} benchShareImage={benchShareImage}>
+    <BenchTargetFrame spark={spark} benchShareImage={benchShareImage} registryIdentity remoteForm="provider">
       {(target) => <CampaignBody target={target} />}
     </BenchTargetFrame>
   );
@@ -61,8 +67,10 @@ function CampaignBody({ target }: { target: BenchTargetProps }) {
   const [pickA, setPickA] = useState("");
   const [pickB, setPickB] = useState("");
   const [focusId, setFocusId] = useState("");
-  const [view, setView] = useState<CampaignView>("headline");
   const [waitingForTool, setWaitingForTool] = useState(false);
+  const [label, setLabel] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
+  const archived = useBenchArchive("campaign");
 
   useEffect(() => {
     resumeRunningCampaigns();
@@ -86,11 +94,29 @@ function CampaignBody({ target }: { target: BenchTargetProps }) {
           tool: tool.runs,
         });
         const jobs = quality.active ? [quality.active, ...quality.history] : quality.history;
-        for (const run of listCampaigns()) {
-          if (run.sparkId !== target.sparkId) continue;
+        const decodeJobs = decode.active ? [decode.active, ...decode.history] : decode.history;
+        const saved = listCampaigns().filter((run) => run.sparkId === target.sparkId);
+        const models = await fetchModels(target.sparkId).then((board) => board.models).catch(() => []);
+        for (const run of saved) {
           const record = jobs.find((job) => job.benchId === run.jobs.quality)?.engine?.record;
-          const engine = campaignEngine(run.engine, record);
-          if (engine && engine !== run.engine) upsertCampaign({ ...run, engine });
+          const decodeJob = decodeJobs.find((job) => job.benchId === run.jobs.decode);
+          const key = run.profile || decodeJob?.config?.modelId || run.modelId;
+          const row = models.find((model) => model.id === key || model.name === key);
+          const versioned = Boolean(record?.engineVersion?.trim() || record?.gitCommit?.trim());
+          const engine = versioned || !row?.engine ? campaignEngine(run.engine, record) : row.engine;
+          const profile = row?.name || profileForEngine(models, engine) || run.profile;
+          if ((engine && engine !== run.engine) || (profile && profile !== run.profile)) {
+            upsertCampaign({ ...run, engine: engine ?? run.engine, profile: profile ?? run.profile });
+          }
+        }
+        const sources = {
+          decode: decode.active ? [decode.active, ...decode.history] : decode.history,
+          prefill: prefill.active ? [prefill.active, ...prefill.history] : prefill.history,
+          quality: quality.active ? [quality.active, ...quality.history] : quality.history,
+          tool: tool.runs,
+        };
+        for (const filled of backfillCampaigns(listCampaigns().filter((run) => run.sparkId === target.sparkId), sources)) {
+          upsertCampaign(filled);
         }
         if (adopted.kind === "ready") {
           const decodeId = adopted.run.jobs.decode;
@@ -113,33 +139,48 @@ function CampaignBody({ target }: { target: BenchTargetProps }) {
   }, [target.sparkId]);
 
   const mine = runs.filter((run) => run.sparkId === target.sparkId);
+  const ordered = campaignOrder(mine);
+  const numbered = ordered.map((run, index) => ({ run, ordinal: index + 1 }));
+  const visible = visibleArchived(numbered, archived, (row) => row.run.id, showArchived);
+  const visibleRuns = visible.map((row) => row.run);
+  const visibleOrdinals = visible.map((row) => row.ordinal);
   const active = mine.find((run) => run.status === "running") ?? null;
   const invalid = !configValid(config);
 
   const edit = (next: CampaignConfig) => setConfig(asCustom(next));
-  const focused = mine.find((run) => run.id === focusId) ?? mine.find((run) => run.status === "completed") ?? mine[0] ?? null;
+  const focused = visibleRuns.find((run) => run.id === focusId) ?? visibleRuns.find((run) => run.status === "completed") ?? visibleRuns[0] ?? null;
 
   const start = () => {
-    if (active || invalid) return;
+    if (active || invalid || (target.provider && !target.modelId) || target.providerCredential === false) return;
     const remote = remoteOf(target.remoteTarget);
     const port = remote.port ?? target.llmPort;
     const fallback = engineLabel(target.engine, target.engineVersion);
-    void fetchModels(target.sparkId)
-      .then((board) => registryEngine(board.models, port) || fallback)
-      .catch(() => fallback)
-      .then((engine) => {
-        const run = createCampaign({
-          sparkId: target.sparkId,
-          port,
-          modelId: target.modelId,
-          engine,
-          host: remote.host,
-          tls: remote.tls,
-          config,
-        });
-        upsertCampaign(run);
-        kickCampaign(run.id);
+    const known = target.provider
+      ? { name: target.providerModel?.name ?? target.modelId, engine: fallback }
+      : target.profileName && target.profileEngine
+        ? { name: target.profileName, engine: target.profileEngine }
+        : null;
+    const lookup = target.provider
+      ? Promise.resolve(known)
+      : known
+        ? Promise.resolve(known)
+        : fetchModels(target.sparkId).then((board) => registryProfile(board.models, port)).catch(() => null);
+    void lookup.then((serving) => {
+      const run = createCampaign({
+        sparkId: target.sparkId,
+        port,
+        modelId: target.modelId,
+        profile: serving?.name ?? null,
+        engine: serving?.engine ?? fallback,
+        label,
+        host: target.provider ? null : remote.host,
+        tls: target.provider ? false : remote.tls,
+        provider: target.provider,
+        config,
       });
+      upsertCampaign(run);
+      kickCampaign(run.id);
+    });
   };
 
   const runA = runs.find((run) => run.id === pickA) ?? null;
@@ -149,18 +190,38 @@ function CampaignBody({ target }: { target: BenchTargetProps }) {
 
   return (
     <PageLayout
+      collapsible
       config={
         <div className="campaign-config">
+          <label className="bp-field campaign-label">
+            <span className="eyebrow">{t("campaign.label")}</span>
+            <input className="bench-input bench-input--wide" type="text" maxLength={80} value={label}
+              placeholder={t("campaign.labelPlaceholder")}
+              onChange={(e) => setLabel(e.target.value.slice(0, 80))} />
+          </label>
           <div className="bench-conc-grid" role="group" aria-label={t("campaign.presets")}>
             <button type="button" className={`bench-conc-btn${config.preset === "full" ? " is-on" : ""}`} aria-pressed={config.preset === "full"} onClick={() => setConfig(fullSweepConfig())}>{t("campaign.fullSweep")}</button>
+            <button type="button" className={`bench-conc-btn${config.preset === "sprint" ? " is-on" : ""}`} aria-pressed={config.preset === "sprint"} onClick={() => setConfig(sprintConfig())}>{t("campaign.sprint")}</button>
           </div>
-          <p className="bench-sheet__hint">{config.preset === "custom" ? t("campaign.custom") : t("campaign.fullSweepHelp")}</p>
+          <p className="bench-sheet__hint">{config.preset === "sprint" ? t("campaign.sprintHelp") : config.preset === "custom" ? t("campaign.custom") : t("campaign.fullSweepHelp")}</p>
 
-          <h3 className="bench-sheet__section-title">{t("campaign.stage.decode")}</h3>
-          <label className="qrun__check">
-            <input type="checkbox" checked={config.decode.thinking} onChange={(e) => edit({ ...config, decode: { ...config.decode, thinking: e.target.checked } })} />
-            <span>{t("campaign.thinking")}</span>
-          </label>
+          <ConfigSection id="config-decode" label={t("campaign.stage.decode")}>
+          <div className="campaign-think">
+            <label className="qrun__check">
+              <input type="checkbox" checked={config.decode.thinking} onChange={(e) => edit({ ...config, decode: { ...config.decode, thinking: e.target.checked } })} />
+              <span>{t("campaign.thinking")}</span>
+            </label>
+            <label className="bp-field">
+              <span className="eyebrow">{t("campaign.reasoningEffort")}</span>
+              <select className="bench-input campaign-effort" aria-label={t("campaign.reasoningEffort")}
+                value={config.reasoningEffort || ""}
+                onChange={(e) => edit({ ...config, reasoningEffort: e.target.value as ReasoningEffort })}>
+                {REASONING_EFFORTS.map((effort) => (
+                  <option key={effort || "default"} value={effort}>{reasoningEffortLabel(effort, t)}</option>
+                ))}
+              </select>
+            </label>
+          </div>
           <div className="bp-field">
             <span className="eyebrow">{t("campaign.temperature")}</span>
             <input className="bench-input" type="number" min={0} max={2} step={0.1} value={config.decode.temperature}
@@ -197,7 +258,8 @@ function CampaignBody({ target }: { target: BenchTargetProps }) {
             ))}
           </div>
 
-          <h3 className="bench-sheet__section-title">{t("campaign.stage.prefill")}</h3>
+          </ConfigSection>
+          <ConfigSection id="config-prefill" label={t("campaign.stage.prefill")}>
           <div className="bench-conc-grid" role="group" aria-label={t("campaign.prefillSizes")}>
             {CAMPAIGN_PREFILL_SIZES.map((n) => (
               <button key={n} type="button" className={`bench-conc-btn${config.prefill.contextSizes.includes(n) ? " is-on" : ""}`} aria-pressed={config.prefill.contextSizes.includes(n)}
@@ -205,18 +267,21 @@ function CampaignBody({ target }: { target: BenchTargetProps }) {
             ))}
           </div>
 
-          <h3 className="bench-sheet__section-title">{t("campaign.stage.quality")}</h3>
+          </ConfigSection>
+          <ConfigSection id="config-quality" label={t("campaign.stage.quality")}>
           <label className="bp-field">
             <span className="eyebrow">{t("campaign.qualityProfile")}</span>
-            <select className="bench-input" value={config.quality.profile === "default" ? "default" : "full"} onChange={(e) => {
+            <select className="bench-input" value={config.quality.profile === "default" ? "default" : config.quality.profile === "sprint" ? "sprint" : "full"} onChange={(e) => {
               if (e.target.value === "default") edit({ ...config, quality: { profile: "default" } });
+              else if (e.target.value === "sprint") edit({ ...config, quality: { profile: "sprint", longSizes: [262144], longItems: config.quality.longItems ?? 3 } });
               else edit({ ...config, quality: { profile: "full", longSizes: config.quality.longSizes?.length ? config.quality.longSizes : [131072], longItems: config.quality.longItems ?? 3 } });
             }}>
               <option value="full">{t("campaign.qualityFull")}</option>
+              <option value="sprint">{t("campaign.qualitySprint")}</option>
               <option value="default">{t("campaign.qualityDefault")}</option>
             </select>
           </label>
-          <p className="bench-sheet__hint">{config.quality.profile === "default" ? t("campaign.qualityDefaultHelp") : t("campaign.qualityFullHelp")}</p>
+          <p className="bench-sheet__hint">{config.quality.profile === "sprint" ? t("campaign.qualitySprintHelp") : config.quality.profile === "default" ? t("campaign.qualityDefaultHelp") : t("campaign.qualityFullHelp")}</p>
           {config.quality.profile !== "default" ? (
             <>
               <p className="eyebrow">{t("campaign.longRecall")}</p>
@@ -225,7 +290,7 @@ function CampaignBody({ target }: { target: BenchTargetProps }) {
                   const on = (config.quality.longSizes ?? []).length === 1 && config.quality.longSizes?.[0] === n;
                   return (
                     <button key={n} type="button" className={`bench-conc-btn${on ? " is-on" : ""}`} aria-pressed={on}
-                      onClick={() => edit({ ...config, quality: { ...config.quality, profile: "full", longSizes: [n], longItems: config.quality.longItems ?? 3 } })}>{formatContextSize(n)}</button>
+                      onClick={() => edit({ ...config, quality: { ...config.quality, profile: config.quality.profile === "sprint" ? "sprint" : "full", longSizes: [n], longItems: config.quality.longItems ?? 3 } })}>{formatContextSize(n)}</button>
                   );
                 })}
               </div>
@@ -233,7 +298,8 @@ function CampaignBody({ target }: { target: BenchTargetProps }) {
             </>
           ) : null}
 
-          <h3 className="bench-sheet__section-title">{t("campaign.stage.tool-eval")}</h3>
+          </ConfigSection>
+          <ConfigSection id="config-tool-eval" label={t("campaign.stage.tool-eval")}>
           <label className="bp-field">
             <span className="eyebrow">{t("campaign.toolProfile")}</span>
             <select className="bench-input" value={config.toolEval.template} onChange={(e) => edit({ ...config, toolEval: { template: e.target.value as ToolEvalTemplate } })}>
@@ -241,6 +307,14 @@ function CampaignBody({ target }: { target: BenchTargetProps }) {
             </select>
           </label>
           <p className="bench-sheet__hint">{toolHelp(t, config.toolEval.template)}</p>
+          <label className="bp-field">
+            <span className="eyebrow">{t("campaign.toolConcurrency")}</span>
+            <input className="bench-input" type="number" min={1} max={CAMPAIGN_TOOL_CONCURRENCY_MAX} step={1}
+              value={toolEvalConcurrency(config.toolEval)}
+              onChange={(e) => edit({ ...config, toolEval: { ...config.toolEval, concurrency: Math.min(CAMPAIGN_TOOL_CONCURRENCY_MAX, Math.max(1, parseInt(e.target.value, 10) || 1)) } })} />
+          </label>
+          <p className="bench-sheet__hint">{t("campaign.toolConcurrencyHint")}</p>
+          </ConfigSection>
         </div>
       }
       runBar={
@@ -248,7 +322,7 @@ function CampaignBody({ target }: { target: BenchTargetProps }) {
           {active ? (
             <button type="button" className="btn" onClick={() => requestCampaignStop(active.id)}>{t("campaign.stop")}</button>
           ) : (
-            <button type="button" className="btn btn--primary" disabled={invalid} onClick={start}>{t("campaign.run")}</button>
+            <button type="button" className="btn btn--primary" disabled={invalid || Boolean(target.provider && !target.modelId) || target.providerCredential === false} onClick={start}>{t("campaign.run")}</button>
           )}
           <p className="bench-sheet__hint">{t("campaign.stopHelp")}</p>
         </>
@@ -266,34 +340,13 @@ function CampaignBody({ target }: { target: BenchTargetProps }) {
         </PageCard>
       ) : null}
 
-      <PageCard title={t("campaign.history")}>
-        {mine.length === 0 ? <PageEmpty title={t("campaign.history")}>{t("campaign.empty")}</PageEmpty> : (
-          <ul className="campaign-history">
-            {mine.map((run) => (
-              <li key={run.id}>
-                <button type="button" className={`bench-conc-btn${focused?.id === run.id ? " is-on" : ""}`} aria-pressed={focused?.id === run.id} onClick={() => setFocusId(run.id)}>
-                  <b>{new Date(run.startedAt).toLocaleString()}</b>
-                  {" · "}{campaignTitle(run) || t("campaign.unknownModel")}
-                  {" · "}{statusLabel(t, run.status)}
-                  {run.stage ? ` · ${stageLabel(t, run.stage)}` : ""}
-                </button>
-                <div>{headlineLine(run)}</div>
-                {run.error ? <div>{explainError(t, run.error)}</div> : null}
-              </li>
-            ))}
-          </ul>
+      <PageCard title={t("campaign.table")} tools={<ShowArchivedCheck checked={showArchived} onChange={setShowArchived} />}>
+        {ordered.length === 0 ? <PageEmpty title={t("campaign.history")}>{t("campaign.empty")}</PageEmpty>
+          : visibleRuns.length === 0 ? <p className="bench-sheet__hint">{t("campaign.archivedHidden")}</p>
+          : (
+          <CampaignMatrix runs={visibleRuns} ordinals={visibleOrdinals} focusId={focused?.id ?? ""} onFocus={setFocusId} />
         )}
       </PageCard>
-
-      {focused ? (
-        <PageCard title={t("campaign.results")}>
-          <div className="bench-conc-grid" role="group" aria-label={t("campaign.view")}>
-            <button type="button" className={`bench-conc-btn${view === "headline" ? " is-on" : ""}`} aria-pressed={view === "headline"} onClick={() => setView("headline")}>{t("campaign.headline")}</button>
-            <button type="button" className={`bench-conc-btn${view === "detailed" ? " is-on" : ""}`} aria-pressed={view === "detailed"} onClick={() => setView("detailed")}>{t("campaign.detailed")}</button>
-          </div>
-          <CampaignReport run={focused} view={view} />
-        </PageCard>
-      ) : null}
 
       <PageCard title={t("campaign.compare")}>
         <div className="campaign-picks">
@@ -306,9 +359,23 @@ function CampaignBody({ target }: { target: BenchTargetProps }) {
             <ul>{diffs.map((field) => <li key={field}>{diffLabel(t, field)}</li>)}</ul>
           </div>
         ) : null}
-        {runA && runB ? <CampaignCompare a={runA} b={runB} view={view} /> : null}
+        {runA && runB ? <CampaignCompare a={runA} b={runB} view="detailed" /> : null}
       </PageCard>
     </PageLayout>
+  );
+}
+
+function ConfigSection({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(() => campaignSectionOpen(id));
+  return (
+    <details className="campaign-section" open={open} onToggle={(event) => {
+      const next = (event.currentTarget as HTMLDetailsElement).open;
+      setOpen(next);
+      rememberCampaignSection(id, next);
+    }}>
+      <summary className="campaign-section__summary"><span className="bench-sheet__section-title">{label}</span></summary>
+      {children}
+    </details>
   );
 }
 
@@ -337,15 +404,6 @@ function toolHelp(t: (key: string) => string, template: ToolEvalTemplate): strin
     case "regular": return t("campaign.toolHelp.regular");
     case "regular-hard": return t("campaign.toolHelp.regular-hard");
     case "hard": return t("campaign.toolHelp.hard");
-  }
-}
-
-function statusLabel(t: (key: string) => string, status: CampaignRun["status"]): string {
-  switch (status) {
-    case "running": return t("campaign.status.running");
-    case "completed": return t("campaign.status.completed");
-    case "failed": return t("campaign.status.failed");
-    case "stopped": return t("campaign.status.stopped");
   }
 }
 
@@ -379,11 +437,6 @@ function explainError(t: (key: string, options?: Record<string, unknown>) => str
   return t("campaign.contact", { message: error });
 }
 
-function headlineLine(run: CampaignRun): string {
-  const h = run.headlines;
-  return `${num(h.decodeAgg)} tok/s · ${num(h.prefillTps)} tok/s · ${num(h.qualityPct)}% · ${num(h.toolScore)}`;
-}
-
 function StageList({ run }: { run: CampaignRun }) {
   const { t } = useTranslation("benchmarks");
   return (
@@ -401,7 +454,7 @@ function RunSelect({ label, value, runs, onChange }: { label: string; value: str
   return (
     <label className="bp-field">
       <span className="eyebrow">{label}</span>
-      <select className="bench-input" value={value} onChange={(e) => onChange(e.target.value)}>
+      <select className="bench-input campaign-pick" value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">—</option>
         {runs.map((run) => (
           <option key={run.id} value={run.id}>
@@ -415,6 +468,7 @@ function RunSelect({ label, value, runs, onChange }: { label: string; value: str
 
 function diffLabel(t: (key: string) => string, field: CampaignDiffField): string {
   switch (field) {
+    case "reasoningEffort": return t("campaign.diff.reasoningEffort");
     case "decode.thinking": return t("campaign.diff.decodeThinking");
     case "decode.temperature": return t("campaign.diff.decodeTemperature");
     case "decode.concurrencies": return t("campaign.diff.decodeConcurrency");
@@ -424,6 +478,7 @@ function diffLabel(t: (key: string) => string, field: CampaignDiffField): string
     case "prefill.context": return t("campaign.diff.prefillContext");
     case "quality.profile": return t("campaign.diff.qualityProfile");
     case "toolEval.template": return t("campaign.diff.toolProfile");
+    case "toolEval.concurrency": return t("campaign.diff.toolConcurrency");
     default: return field;
   }
 }

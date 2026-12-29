@@ -70,6 +70,7 @@ export async function runCampaign(
   const jobs: Parameters<typeof headlinesFromJobs>[0] = {};
 
   for (const stage of CAMPAIGN_STAGES) {
+    if (stage === "tool-eval" && run.provider) continue;
     if (hooks.isStopped()) return finish("stopped", null, headlinesFromJobs(jobs));
     const key = JOB_KEY[stage];
     publish({ ...run, stage, error: null });

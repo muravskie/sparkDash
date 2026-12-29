@@ -208,6 +208,9 @@
   .bp-grid {
     grid-template-columns: minmax(340px, 440px) minmax(0, 1fr);
   }
+  .bp-grid--config-shut {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .bp-config {
   display: flex;
@@ -476,4 +479,131 @@
 }
 .bp .bp-grid--stacked .bp-config .bench-type-grid {
   grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+}
+.campaign-label {
+  width: 100%;
+  flex-direction: column;
+  align-items: stretch;
+}
+.campaign-label .bench-input--wide {
+  flex: 1 1 auto;
+}
+.campaign-think {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+.campaign-think .campaign-effort {
+  width: 11rem;
+}
+.campaign-picks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.campaign-picks .campaign-pick {
+  width: 100%;
+}
+.campaign-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+}
+.campaign-section > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 0;
+  cursor: pointer;
+  list-style: none;
+}
+.campaign-section > summary::-webkit-details-marker {
+  display: none;
+}
+.campaign-section > summary::before {
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  margin-right: 0.45rem;
+  border-right: 1.5px solid var(--color-muted);
+  border-bottom: 1.5px solid var(--color-muted);
+  transform: rotate(-45deg);
+  align-self: center;
+  flex: 0 0 auto;
+}
+.campaign-section[open] > summary::before {
+  transform: rotate(45deg);
+}
+.campaign-matrix .bp-table {
+  width: max-content;
+  min-width: 100%;
+}
+.bp-config__pill {
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface-elevated);
+  color: var(--color-muted);
+  padding: 4px 12px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.bp-config__pill[aria-expanded="true"] {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+}
+.campaign-roster tbody tr {
+  cursor: pointer;
+}
+.campaign-roster .campaign-engine {
+  width: 25ch;
+  max-width: 25ch;
+  white-space: nowrap;
+}
+.campaign-colhead {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+.campaign-matrix .campaign-matrix__pin {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--color-surface);
+  box-shadow: 1px 0 0 var(--color-border);
+}
+.campaign-matrix th.is-focus,
+.campaign-matrix td.is-focus {
+  background: var(--color-accent-soft);
+}
+.campaign-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+}
+.campaign-cell__sub {
+  color: var(--color-muted);
+  font-size: 11px;
+}
+.campaign-rank--best {
+  color: #39ff6a;
+  font-weight: 700;
+}
+.campaign-rank--second {
+  color: #ffe14a;
+  font-weight: 700;
+}
+.campaign-rank--worst {
+  color: #ff4d4d;
+  font-weight: 700;
 }

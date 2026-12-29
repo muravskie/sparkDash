@@ -10,6 +10,7 @@ Format: version sections are listed newest first.
 ## [Unreleased]
 
 ### Added
+- **Campaign can run a Sprint preset, label a run, and rank several campaigns in one table.** Sprint uses the short quality set, scores the hard slice beside the headline, and skips Tool Eval on a hosted provider. Archived campaigns stay hidden until Show Archived is on.
 - **Saved benchmark runs can be archived.** Decode, Prefill, Quality, and Tool Eval history hide archived rows until Show Archived is on. The archive lives in the browser.
 - **Quality has a Sprint suite.** Tokenizer and Follow run in full, the other generation categories run a short slice, and a hard MATH / MMLU-Pro / Track slice is scored beside the headline.
 - **Decode and Quality can send a reasoning effort while thinking is on.** Empty leaves the model default. Thinking-off requests stay at effort 0 so the extra field cannot turn reasoning back on.

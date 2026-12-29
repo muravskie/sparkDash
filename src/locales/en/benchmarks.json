@@ -159,12 +159,34 @@
   "campaign": {
     "presets": "Run setup",
     "fullSweep": "Full sweep",
-    "fullSweepHelp": "Thinking on, concurrency 1–32, prefill 1k–128k, the full quality suite, and Regular + Hard tool eval. Headline and Detailed are how the results are shown.",
+    "fullSweepHelp": "Thinking on, concurrency 1–32, prefill 1k–128k, the full quality suite, and Regular + Hard tool eval at concurrency 4. Headline and Detailed are how the results are shown.",
+    "sprint": "Sprint",
+    "sprintHelp": "Thinking on, concurrency 1, 4, 8 and 12, empty start context, prose, code and JSON, prefill 1k–256k, the short quality set with its hard slice scored beside the headline, long recall at 256k, and Regular + Hard tool eval at concurrency 4.",
     "headline": "Headline",
     "detailed": "Detailed",
+    "table": "Campaign table",
+    "tableHint": "Each campaign is a row, numbered from the oldest. The same numbers head the detailed columns below.",
+    "colWhen": "When",
+    "colModel": "Model",
+    "colEngine": "Engine",
+    "colCode1": "Code ×1",
+    "colProse1": "Prose ×1",
+    "colJson1": "JSON ×1",
+    "colPrefill1k": "Prefill 1k",
+    "colQualityScore": "Quality",
+    "colToolScore": "Tool",
+    "colStatus": "Status",
+    "colArchive": "Archive",
+    "archiveRun": "Archive campaign {{n}}",
+    "archivedHidden": "Archived campaigns are hidden. Check Show Archived to see them.",
+    "cellDecode": "Aggregate tok/s, then stream tok/s · TTFT ms",
+    "cellPrefill": "tok/s · TTFT ms",
+    "cellQuality": "Percent, then passed",
     "view": "Result view",
     "results": "Results",
     "custom": "Custom settings. A headline delta is only paired when both campaigns used the same knobs. Detailed results still show both.",
+    "label": "Label",
+    "labelPlaceholder": "Shown in the campaign name",
     "thinking": "Thinking",
     "reasoningEffort": "Reasoning effort",
     "effort": {
@@ -191,6 +213,8 @@
     "qualitySprint": "Sprint",
     "qualitySprintHelp": "Tokenizer and instruction following in full, a short slice of the other generation categories, and 256k recall. The hard slice runs too and is scored beside the headline, not inside it.",
     "qualityHardSlice": "Hard slice",
+    "toolConcurrency": "Concurrency",
+    "toolConcurrencyHint": "How many tool-eval scenarios run at once. 4 is the default.",
     "qualityRecorded": "Recorded suite",
     "longRecall": "Long-context recall",
     "longRecallHelp": "The saved full run recorded long recall at 16k. 32k and up are the larger sizes; the full-sweep preset uses 128k, in line with the top of the prefill sweep.",
@@ -282,6 +306,7 @@
     "waitingTool": "Tool Eval is still running",
     "waitingToolBody": "Decode, prefill, and quality from this session are saved. This campaign will include them when Tool Eval finishes. It will not be cancelled.",
     "diff": {
+      "reasoningEffort": "Reasoning effort",
       "decodeThinking": "Decode thinking",
       "decodeTemperature": "Decode temperature",
       "decodeConcurrency": "Decode concurrency",
@@ -290,7 +315,8 @@
       "decodeMaxTokens": "Decode max tokens",
       "prefillContext": "Prefill context sizes",
       "qualityProfile": "Quality profile",
-      "toolProfile": "Tool Eval profile"
+      "toolProfile": "Tool Eval profile",
+      "toolConcurrency": "Tool Eval concurrency"
     }
   }
 }

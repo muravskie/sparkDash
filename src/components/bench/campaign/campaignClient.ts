@@ -19,12 +19,14 @@ import {
   QUALITY_DEFAULT_LONG_ITEMS,
   CAMPAIGN_LONG_RECALL_TOKENS,
   qualityCategories,
+  toolEvalConcurrency,
   toolEvalOptions,
   type CampaignRun,
 } from "./campaign";
 import type { CampaignClient } from "./campaignRunner";
 
-function endpoint(run: CampaignRun): { host?: string; tls?: boolean } {
+function endpoint(run: CampaignRun): { host?: string; tls?: boolean; provider?: string } {
+  if (run.provider) return { provider: run.provider };
   return run.host ? { host: run.host, tls: run.tls } : {};
 }
 
@@ -55,6 +57,7 @@ export function campaignClient(): CampaignClient {
         promptTypes: run.config.decode.promptTypes,
         temperature: run.config.decode.temperature,
         thinking: run.config.decode.thinking,
+        reasoningEffort: run.config.decode.thinking ? run.config.reasoningEffort || "" : "",
         ...(run.config.decode.contextTokens > 0 ? { contextTokens: run.config.decode.contextTokens } : {}),
         ...endpoint(run),
       });
@@ -88,7 +91,9 @@ export function campaignClient(): CampaignClient {
         modelId: run.modelId,
         categories,
         concurrency: CAMPAIGN_QUALITY_CONCURRENCY,
-        label: "campaign",
+        ...(quality.profile === "sprint" ? { suite: "sprint" } : {}),
+        label: run.label || "campaign",
+        ...(run.config.reasoningEffort ? { reasoningEffort: run.config.reasoningEffort } : {}),
         ...(wantsLong
           ? {
               longSizes: quality.longSizes?.length
@@ -106,7 +111,9 @@ export function campaignClient(): CampaignClient {
       return { status: job.status, error: job.error, job };
     },
     async startToolEval(run) {
-      const options: Record<string, unknown> = { ...toolEvalOptions(run.config.toolEval.template) };
+      const options: Record<string, unknown> = {
+        ...toolEvalOptions(run.config.toolEval.template, toolEvalConcurrency(run.config.toolEval)),
+      };
       if (run.host) options["base-url"] = formatLlmBaseUrl({ host: run.host, port: run.port, tls: run.tls });
       const started = await startToolEvalRun(run.sparkId, {
         type: "tool-eval",
