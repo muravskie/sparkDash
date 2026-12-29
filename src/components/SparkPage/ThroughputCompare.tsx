@@ -1,4 +1,4 @@
-import { formatTokDelta, tokDelta, type ThroughputCompareRow } from "./throughputCompare";
+import { formatTokDelta, tokDelta, type ThroughputCompareRow } from "./compareThroughput";
 
 export function compareBarPct(n: number | null | undefined, max: number): number {
   if (n == null || !(n > 0) || !(max > 0)) return 0;

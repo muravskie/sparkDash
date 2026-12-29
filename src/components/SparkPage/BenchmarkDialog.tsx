@@ -48,7 +48,7 @@ import {
   sumTps,
 } from "./decodeRates";
 import { RateDelta, ResultBars, ThroughputCompare } from "./ThroughputCompare";
-import { checkDecodeComparable, compareDecodeRuns, type ThroughputCompareRow } from "./throughputCompare";
+import { checkDecodeComparable, compareDecodeRuns, type ThroughputCompareRow } from "./compareThroughput";
 
 const CONCURRENCY_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32] as const;
 const DEFAULT_SELECTED = [1, 2];

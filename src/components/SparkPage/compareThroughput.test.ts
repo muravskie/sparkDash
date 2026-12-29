@@ -7,7 +7,7 @@ import {
   comparePrefillRuns,
   formatTokDelta,
   tokDelta,
-} from "./throughputCompare";
+} from "./compareThroughput";
 
 function decode(over: Partial<DecodeBenchJob> & { promptType?: string; promptTypes?: string[] } = {}): DecodeBenchJob {
   const { promptType = "structured", promptTypes, ...rest } = over;

@@ -30,7 +30,7 @@ import { HistoryTable, PageCard, PageEmpty, PageLayout, ShowArchivedCheck } from
 import { useBenchArchive, visibleArchived } from "../bench/sparkdash/benchArchive";
 import { prefillHistoryRow } from "../bench/sparkdash/historyRows";
 import { RateDelta, ResultBars, ThroughputCompare } from "./ThroughputCompare";
-import { checkPrefillComparable, comparePrefillRuns } from "./throughputCompare";
+import { checkPrefillComparable, comparePrefillRuns } from "./compareThroughput";
 import { formatDuration } from "../../shared/formatDuration";
 import { formatLlmBaseUrl } from "../../shared/llmTarget.js";
 

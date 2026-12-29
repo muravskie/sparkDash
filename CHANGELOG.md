@@ -22,6 +22,7 @@ Format: version sections are listed newest first.
 - **Playground Prompt runs show an attached filename as the user prompt.** A file-only send such as `2D_Genetic_algorithm.md` already titles the conversation picker; the Prompt runs table now uses that same title, including older rows whose typed prompt was empty.
 
 ### Fixed
+- **Decode and Prefill comparison helpers no longer share a module name with the compare panel.** `throughputCompare.ts` sat beside `ThroughputCompare.tsx`, which a case-insensitive filesystem can resolve to the wrong file.
 - **Prefill and Quality long-context runs can use the advertised window.** A 256k size on a 256k model is shortened by the reply reserve instead of being skipped, and a context-overflow error retries with a smaller prompt.
 - **Playground large-output requests read Tandem tokenize budgets.** When `/tokenize` has no window, the relay asks `/v1/tokenize` and the model card.
 - **The LLM probe recognizes BARE and Basalt.** BARE is read from its Prometheus counters and build version. Basalt is read from `/health` and its JSON `/metrics`. A model card that names `bare` replaces the unnamed-vLLM fallback.
