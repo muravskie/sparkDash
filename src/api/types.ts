@@ -1667,6 +1667,7 @@ export interface DecodeBenchConfig {
   topK?: number;
   /** Thinking on (default). Older runs have none: they ran with it off. */
   thinking?: boolean;
+  reasoningEffort?: "" | "low" | "medium" | "high" | "xhigh";
   /** Prompt tokens each stream carries before it decodes (deep-context start). Absent: empty context. */
   contextTokens?: number;
   /** On-demand remote host (Tailscale HTTPS, etc.). */
@@ -1835,6 +1836,7 @@ export interface StartDecodeBenchRequest {
   temperature?: number;
   /** Default true. */
   thinking?: boolean;
+  reasoningEffort?: "" | "low" | "medium" | "high" | "xhigh";
   /** Prefill every stream with this many prompt tokens before the decode wave. 0 or omitted: start empty. */
   contextTokens?: number;
   /** On-demand remote LLM host (hostname or URL). Skips this Spark's LAN/SSH path. */
@@ -2021,6 +2023,7 @@ export interface QualityBenchConfig {
   label: string;
   /** WP0: the run repeats every category (and runs it serially when batched) to measure noise. */
   noiseFloor?: boolean;
+  reasoningEffort?: "" | "low" | "medium" | "high" | "xhigh";
   /** WP1: "default" | "full" carry a headline overall; "custom" is a partial run. Absent on old runs. */
   profile?: "default" | "full" | "fidelity" | "custom";
   host?: string;
@@ -2334,6 +2337,7 @@ export interface StartQualityBenchRequest {
   concurrency?: number;
   label?: string;
   noiseFloor?: boolean;
+  reasoningEffort?: "low" | "medium" | "high" | "xhigh";
   modelId?: string | null;
   host?: string;
   tls?: boolean;

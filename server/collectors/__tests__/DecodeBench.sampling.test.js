@@ -38,6 +38,15 @@ test("temperature and thinking can be chosen per run for every type", () => {
   }
 });
 
+test("reasoning effort is stored, and thinking off forces it to 0", () => {
+  const low = startAndCancel({ thinking: true, reasoningEffort: "low" });
+  assert.equal(low.reasoningEffort, "low");
+  const off = startAndCancel({ thinking: false, reasoningEffort: "high" });
+  assert.equal(off.reasoningEffort, "");
+  const blank = startAndCancel({ thinking: true });
+  assert.equal(blank.reasoningEffort, "");
+});
+
 test("an out-of-range temperature is refused", () => {
   assert.throws(() => decodeBenchManager.start({ ...base, sparkId: "sampling-bad-1", temperature: 3 }), { status: 400 });
   assert.throws(() => decodeBenchManager.start({ ...base, sparkId: "sampling-bad-2", temperature: "abc" }), { status: 400 });

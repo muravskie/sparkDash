@@ -30,7 +30,7 @@ import {
   summarize,
   visibleAnswer,
 } from "../qualitySuite.js";
-import { QualityBenchManager, normalizeQualityOptions } from "../QualityBench.js";
+import { QualityBenchManager, normalizeQualityOptions, requestBody } from "../QualityBench.js";
 import { compareQualityRuns, mcnemarExactP, qualityRowUnscored } from "../../../src/shared/qualityBench.js";
 
 const ALL = ["qa", "reason", "arith", "track", "gsm8k", "mmlupro", "math500", "mmlu", "follow", "long", "tokenizer"];
@@ -503,6 +503,9 @@ test("normalizeQualityOptions clamps and defaults", () => {
   assert.equal(o.longItems, 5);
   assert.equal(o.concurrency, 16);
   assert.equal(o.label, "fp4 KV");
+  assert.equal(d.reasoningEffort, "");
+  assert.equal(normalizeQualityOptions({ reasoningEffort: "low" }).reasoningEffort, "low");
+  assert.equal(normalizeQualityOptions({ reasoningEffort: "turbo" }).reasoningEffort, "");
 });
 
 function tmpManager() {
@@ -1011,3 +1014,17 @@ test("scoring v7: MATH accepts equivalent dialect without becoming an algebra gr
   assert.equal(parseSingleAnswer("Answer: 540 (3*3*60)"), 540);
 });
 
+
+test("quality requests send reasoning effort only while thinking is on", () => {
+  const item = { maxTokens: 32, thinking: true, category: "mmlupro" };
+  const low = requestBody("m", item, "q", "low");
+  assert.equal(low.temperature, 0);
+  assert.equal(low.top_p, 1);
+  assert.equal(low.chat_template_kwargs.reasoning_effort, "low");
+  assert.equal(low.chat_template_kwargs.enable_thinking, true);
+  const quiet = requestBody("m", { ...item, thinking: false }, "q", "low");
+  assert.equal(quiet.chat_template_kwargs.reasoning_effort, undefined);
+  assert.equal(quiet.chat_template_kwargs.enable_thinking, false);
+  const untouched = requestBody("m", item, "q", "");
+  assert.equal(untouched.chat_template_kwargs.reasoning_effort, undefined);
+});

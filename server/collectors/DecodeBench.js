@@ -121,11 +121,15 @@ function pickBenchPrompts(count, type) {
   return pickDecodeBenchPrompts(count, type);
 }
 
+function normalizeReasoningEffort(value) {
+  return value === "low" || value === "medium" || value === "high" || value === "xhigh" ? value : "";
+}
+
 function decodeRequestBody(
   modelId,
   prompt,
   maxTokens,
-  { temperature = DEFAULT_TEMPERATURE, thinking = DEFAULT_THINKING, topK = null } = {}
+  { temperature = DEFAULT_TEMPERATURE, thinking = DEFAULT_THINKING, topK = null, reasoningEffort = "" } = {}
 ) {
   const body = {
     model: modelId || undefined,
@@ -140,6 +144,9 @@ function decodeRequestBody(
   // Only the detected backend opts in; strict OpenAI-compatible servers may reject it.
   if (topK != null) body.top_k = topK;
   applyThinkingFlags(body, modelId, thinking);
+  // Thinking-off stays off. An effort on those requests can turn reasoning back on.
+  const effort = normalizeReasoningEffort(reasoningEffort);
+  if (thinking && effort) body.chat_template_kwargs.reasoning_effort = effort;
   return body;
 }
 
@@ -157,12 +164,13 @@ async function warmupDecode({
   temperature = DEFAULT_TEMPERATURE,
   thinking = DEFAULT_THINKING,
   topK = null,
+  reasoningEffort = "",
 }) {
   const url = `${baseUrl}/v1/chat/completions`;
   const kind = normalizeDecodeBenchType(promptType);
   const warmupPrompt =
     kind === "code" ? DECODE_CODE_WARMUP_PROMPT : decodeBenchPromptForType(kind);
-  const body = decodeRequestBody(modelId, warmupPrompt, WARMUP_MAX_TOKENS, { temperature, thinking, topK });
+  const body = decodeRequestBody(modelId, warmupPrompt, WARMUP_MAX_TOKENS, { temperature, thinking, topK, reasoningEffort });
   const ctrl = new AbortController();
   const onParentAbort = () => ctrl.abort();
   if (abortSignal) {
@@ -203,6 +211,7 @@ async function prefillContexts({
   temperature,
   thinking,
   topK = null,
+  reasoningEffort = "",
   debug = false,
   onProgress = null,
 }) {
@@ -225,7 +234,7 @@ async function prefillContexts({
       ctrl.abort();
     }, timeoutMs);
     try {
-      const body = decodeRequestBody(modelId, prompts[i], prefillMaxTokens, { temperature, thinking, topK });
+      const body = decodeRequestBody(modelId, prompts[i], prefillMaxTokens, { temperature, thinking, topK, reasoningEffort });
       const r = await runStreamingRequest(url, body, ctrl.signal, {
         retryOnThinking400: true,
         thinking,
@@ -427,6 +436,7 @@ export async function runConcurrencyWave({
   temperature = DEFAULT_TEMPERATURE,
   thinking = DEFAULT_THINKING,
   topK = null,
+  reasoningEffort = "",
   onLive = null,
   contextTokens = 0,
   contextSalt = randomUUID(),
@@ -455,6 +465,7 @@ export async function runConcurrencyWave({
       temperature,
       thinking,
       topK,
+      reasoningEffort,
       debug,
       onProgress: onPrefill,
     });
@@ -498,7 +509,7 @@ export async function runConcurrencyWave({
     }
 
     const body = {
-      ...decodeRequestBody(modelId, sendPrompts[streamIndex], maxTokens, { temperature, thinking, topK }),
+      ...decodeRequestBody(modelId, sendPrompts[streamIndex], maxTokens, { temperature, thinking, topK, reasoningEffort }),
       min_tokens: maxTokens,
       ignore_eos: true,
       stop: [],
@@ -986,6 +997,7 @@ export class DecodeBenchManager {
       promptType: rawType,
       temperature: rawTemp,
       thinking: rawThinking,
+      reasoningEffort: rawEffort,
       contextTokens: rawContext,
       debug = false,
       sampleHardware = null,
@@ -1054,6 +1066,7 @@ export class DecodeBenchManager {
     }
     const thinking =
       rawThinking == null ? DEFAULT_THINKING : rawThinking === true || rawThinking === "true";
+    const reasoningEffort = thinking ? normalizeReasoningEffort(rawEffort) : "";
     const debugOn = Boolean(debug);
     const benchId = randomUUID();
     const abort = new AbortController();
@@ -1073,7 +1086,8 @@ export class DecodeBenchManager {
         promptType: promptTypes[0],
         temperature,
         thinking,
-          ...(backend === "tensorfold" ? { topK: 20 } : {}),
+        reasoningEffort,
+        ...(backend === "tensorfold" ? { topK: 20 } : {}),
         ...(contextTokens > 0 ? { contextTokens } : {}),
         ...(debugOn ? { debug: true } : {}),
         ...(rawProvider
@@ -1200,6 +1214,7 @@ export class DecodeBenchManager {
           temperature: job.config.temperature,
           thinking: job.config.thinking,
           topK: job.config.topK,
+          reasoningEffort: job.config.reasoningEffort,
         });
         for (const c of job.config.concurrencies) {
           if (job._abort.signal.aborted) {
@@ -1230,7 +1245,8 @@ export class DecodeBenchManager {
             temperature: job.config.temperature,
             thinking: job.config.thinking,
             topK: job.config.topK,
-              contextTokens: job.config.contextTokens || 0,
+            reasoningEffort: job.config.reasoningEffort,
+            contextTokens: job.config.contextTokens || 0,
             contextSalt: job.benchId,
             onPrefill: (done, total) => {
               job.progress.prefill = { done, total };

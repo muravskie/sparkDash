@@ -10,6 +10,7 @@ Format: version sections are listed newest first.
 ## [Unreleased]
 
 ### Added
+- **Decode and Quality can send a reasoning effort while thinking is on.** Empty leaves the model default. Thinking-off requests stay at effort 0 so the extra field cannot turn reasoning back on.
 - **Decode, Prefill, and Quality can run against a Playground provider.** The server resolves OpenRouter or OpenCode Go, keeps the API key, and rewrites hosted chat requests so local engine fields are not sent.
 - **The Models page follows a profile's container output.** Activate a model and the board shows its start-script log, appending new lines as they arrive.
 - **Playground keeps an open conversation when you leave the tab, and accepts image and file parts.** Switching away no longer drops an active stream. Go protocols forward those parts, and the stream body limit is 100 MB so the attachments can arrive.

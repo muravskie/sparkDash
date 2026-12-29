@@ -23,7 +23,7 @@ describe("history rows", () => {
     } as unknown as DecodeBenchJob;
     const row = decodeHistoryRow(job);
     expect(row.headline).toBe("90.0 tok/s");
-    expect(row.detail).toBe("peak at ×4 · 30.0/stream at ×1 · temp 0 · thinking off");
+    expect(row.detail).toBe("peak at ×4 · 30.0/stream at ×1 · temp 0 · thinking off · effort 0");
     expect(row.label).toBe("×1, 4");
     expect(row.model).toBe("qwen");
   });
@@ -70,7 +70,7 @@ describe("history rows", () => {
         config: { concurrencies: [4], modelId: "qwen", ...(contextTokens ? { contextTokens } : {}) },
         results: [level(4, 90, 25)],
       }) as unknown as DecodeBenchJob;
-    expect(decodeHistoryRow(job(131072)).detail).toBe("peak at ×4 · temp 0 · thinking off · 128k start ctx");
+    expect(decodeHistoryRow(job(131072)).detail).toBe("peak at ×4 · temp 0 · thinking off · effort 0 · 128k start ctx");
     expect(decodeHistoryRow(job()).detail).not.toContain("start ctx");
   });
 

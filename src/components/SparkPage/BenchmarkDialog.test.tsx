@@ -17,7 +17,7 @@ vi.mock("./BenchCopyButton", () => ({
 vi.mock("./benchShareCard", () => ({ buildDecodeShareCard: vi.fn(), shareCardFileName: vi.fn() }));
 
 const props = { open: true, onClose: vi.fn(), sparkId: "spark-a", llmPort: 8888, modelId: "alpha", models: ["alpha", "beta", "gamma"] };
-const picker = () => document.querySelector("select") as HTMLSelectElement | null;
+const picker = () => document.querySelector("#bench-model-select") as HTMLSelectElement | null;
 const button = (text: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === text)!;
 const choose = (id: string) => act(() => {
   picker()!.value = id;
@@ -48,7 +48,7 @@ describe("decode served-model selection", () => {
     choose("beta");
     await act(async () => { button("Run benchmark").click(); button("Run benchmark").click(); });
     expect(startDecodeBench).toHaveBeenCalledTimes(1);
-    expect(startDecodeBench).toHaveBeenCalledWith("spark-a", { port: 8888, modelId: "beta", maxTokens: 400, concurrencies: [1, 2], promptTypes: ["structured"], temperature: 0.7, thinking: true });
+    expect(startDecodeBench).toHaveBeenCalledWith("spark-a", { port: 8888, modelId: "beta", maxTokens: 400, concurrencies: [1, 2], promptTypes: ["structured"], temperature: 0.7, thinking: true, reasoningEffort: "" });
     expect(picker()!.disabled).toBe(true);
   });
 

@@ -115,10 +115,12 @@ export function normalizeQualityOptions(raw = {}) {
   const concurrency =
     Number.isInteger(cc) && cc >= 1 ? Math.min(cc, QUALITY_MAX_CONCURRENCY) : QUALITY_DEFAULT_CONCURRENCY;
   const label = typeof r.label === "string" ? r.label.replace(/\s+/g, " ").trim().slice(0, QUALITY_LABEL_MAX) : "";
+  const effort = typeof r.reasoningEffort === "string" ? r.reasoningEffort.trim() : "";
+  const reasoningEffort = effort === "low" || effort === "medium" || effort === "high" || effort === "xhigh" ? effort : "";
   // Noise floor: every category runs again at the same settings, and twice more at concurrency 1
   // when the run is batched, so run-to-run and batch noise are measured beside the score.
   const noiseFloor = r.noiseFloor === true || r.noiseFloor === "true" || r.noiseFloor === 1;
-  return { categories, longSizes, longItems, concurrency, label, noiseFloor };
+  return { categories, longSizes, longItems, concurrency, label, reasoningEffort, noiseFloor };
 }
 
 /**
@@ -169,7 +171,7 @@ function excerptOf(item, answer, reasoning) {
   return item.thinking ? `…${text.slice(-EXCERPT_CHARS)}` : `${text.slice(0, EXCERPT_CHARS)}…`;
 }
 
-function requestBody(modelId, item, prompt) {
+export function requestBody(modelId, item, prompt, reasoningEffort = "") {
   const body = {
     model: modelId || undefined,
     messages: [{ role: "user", content: prompt }],
@@ -181,6 +183,8 @@ function requestBody(modelId, item, prompt) {
     stream_options: { include_usage: true },
   };
   applyThinkingFlags(body, modelId, item.thinking);
+  // Thinking-off items stay off. An effort on those requests can turn reasoning back on.
+  if (item.thinking && reasoningEffort) body.chat_template_kwargs.reasoning_effort = reasoningEffort;
   return body;
 }
 
@@ -188,7 +192,7 @@ function requestBody(modelId, item, prompt) {
  * One item: request and score.
  * @returns {Promise<object>} item row
  */
-export async function runQualityItem({ baseUrl, modelId, item, abortSignal, apiKey = null }) {
+export async function runQualityItem({ baseUrl, modelId, item, abortSignal, apiKey = null, reasoningEffort = "" }) {
   let prompt = item.category === "long" ? buildLongPrompt(item) : item.prompt;
   const timeoutMs = timeoutMsForItem(item);
   const ctrl = new AbortController();
@@ -206,7 +210,7 @@ export async function runQualityItem({ baseUrl, modelId, item, abortSignal, apiK
   try {
     let result = await runStreamingRequest(
       `${baseUrl}/v1/chat/completions`,
-      requestBody(modelId, item, prompt),
+      requestBody(modelId, item, prompt, reasoningEffort),
       ctrl.signal,
       { collectContent: true, debug: true, retryOnThinking400: true, thinking: item.thinking, apiKey }
     );
@@ -217,7 +221,7 @@ export async function runQualityItem({ baseUrl, modelId, item, abortSignal, apiK
         prompt = buildLongPrompt({ ...item, promptSize: retryAim });
         result = await runStreamingRequest(
           `${baseUrl}/v1/chat/completions`,
-          requestBody(modelId, item, prompt),
+          requestBody(modelId, item, prompt, reasoningEffort),
           ctrl.signal,
           { collectContent: true, debug: true, retryOnThinking400: true, thinking: item.thinking, apiKey }
         );
@@ -1253,6 +1257,7 @@ export class QualityBenchManager {
                   item,
                   abortSignal: signal,
                   apiKey: job._apiKey,
+                  reasoningEffort: job.config.reasoningEffort,
                 });
               } else {
                 row = await runQualityItem({
@@ -1261,6 +1266,7 @@ export class QualityBenchManager {
                   item,
                   abortSignal: signal,
                   apiKey: job._apiKey,
+                  reasoningEffort: job.config.reasoningEffort,
                 });
               }
               job._inFlight -= 1;

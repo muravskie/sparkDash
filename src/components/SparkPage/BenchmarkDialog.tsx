@@ -311,6 +311,7 @@ export function BenchmarkDialog({
   const [promptTypes, setPromptTypes] = useState<PromptType[]>([DEFAULT_PROMPT_TYPE]);
   const [temperatureDraft, setTemperatureDraft] = useState(String(DEFAULT_TEMPERATURE));
   const [thinking, setThinking] = useState(DEFAULT_THINKING);
+  const [reasoningEffort, setReasoningEffort] = useState<"" | "low" | "medium" | "high" | "xhigh">("");
   const [contextDraft, setContextDraft] = useState("");
   const [job, setJob] = useState<DecodeBenchJob | null>(null);
   const [compareId, setCompareId] = useState("");
@@ -594,6 +595,7 @@ export function BenchmarkDialog({
         promptTypes,
         temperature,
         thinking,
+        reasoningEffort: thinking ? reasoningEffort : "",
         ...(contextTokens > 0 ? { contextTokens } : {}),
         ...(provider
           ? { provider }
@@ -759,13 +761,43 @@ export function BenchmarkDialog({
                       role="radio"
                       aria-checked={thinking === on}
                       disabled={isRunning || starting}
-                      onClick={() => setThinking(on)}
+                      onClick={() => {
+                        setThinking(on);
+                        if (!on) setReasoningEffort("");
+                      }}
                       className={`bench-conc-btn${thinking === on ? " is-on" : ""}`}
                     >
                       {on ? t("decode.withThinking") : t("decode.withoutThinking")}
                     </button>
                   ))}
                 </div>
+              </div>
+
+              <div className="bench-field">
+                <div className="bench-field__head">
+                  <label htmlFor="bench-effort" className="bench-sheet__section-title">{t("decode.reasoningEffort")}</label>
+                  <p className="bench-sheet__hint">{thinking ? t("decode.reasoningEffortHint") : t("decode.reasoningEffortOff")}</p>
+                </div>
+                <select
+                  id="bench-effort"
+                  className="bench-select"
+                  aria-label={t("decode.reasoningEffort")}
+                  value={thinking ? reasoningEffort : ""}
+                  disabled={!thinking || isRunning || starting}
+                  onChange={(e) => setReasoningEffort(e.target.value as "" | "low" | "medium" | "high" | "xhigh")}
+                >
+                  {thinking ? (
+                    <>
+                      <option value="">{t("campaign.effort.default")}</option>
+                      <option value="low">{t("campaign.effort.low")}</option>
+                      <option value="medium">{t("campaign.effort.medium")}</option>
+                      <option value="high">{t("campaign.effort.high")}</option>
+                      <option value="xhigh">{t("campaign.effort.xhigh")}</option>
+                    </>
+                  ) : (
+                    <option value="">{t("decode.effortZero")}</option>
+                  )}
+                </select>
               </div>
 
               <div className="bench-field">

@@ -1714,6 +1714,7 @@ app.post("/api/sparks/:id/llm/bench", async (req, res) => {
       promptType: req.body?.promptType,
       temperature: req.body?.temperature,
       thinking: req.body?.thinking,
+      reasoningEffort: req.body?.reasoningEffort,
       contextTokens: req.body?.contextTokens,
       debug: benchDebug,
       apiKey: target.apiKey,
