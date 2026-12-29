@@ -23,6 +23,7 @@ for (const [ownedBy, backend] of [
   ["locals", "locals"],
   ["splash", "splash"],
   ["tensorfold", "tensorfold"],
+  ["bare", "bare"],
 ]) {
   test(`owned_by ${ownedBy} is classified as ${backend} without probing LM Studio or Ollama paths`, async () => {
     const requested = [];
@@ -61,4 +62,19 @@ test("an engine that names no backend probes Ollama's /api/tags once, not twice"
   await probe._detectServerType();
   assert.equal(probe.backendType, "vllm");
   assert.equal(requested.filter((p) => p === "/api/tags").length, 1);
+});
+
+test("BARE token counters become tok/s and a published version is kept", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8000);
+  probe.backendType = "bare";
+  const sample = (decoded, prompt) =>
+    `bare_tokens_generated_total ${decoded}\nbare_prompt_tokens_total ${prompt}\nbare_prefix_cached_tokens_total 0\nbare_active_requests 1\n`;
+  probe._applyBareMetrics(sample(0, 0), 1);
+  assert.equal(probe.generationTps, 0);
+  probe._applyBareMetrics(`bare_build_info{version="0.4.0"} 1\n${sample(50, 100)}`, 2);
+  assert.equal(probe.backendType, "bare");
+  assert.equal(probe.engineVersion, "0.4.0");
+  assert.equal(probe.generationTps, 25);
+  assert.equal(probe.prefillTps, 50);
+  assert.equal(probe.requestsRunning, 1);
 });

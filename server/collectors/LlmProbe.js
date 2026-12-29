@@ -64,7 +64,7 @@ const TENSORFOLD_CACHED_PROMPT_COUNTERS = [
   "prefix_cache_hits_total",
 ];
 /** owned_by values that are exactly an engine's own name (each is also its backend type). */
-const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "q27", "freetoken", "radiance", "ninfer", "ignis"]);
+const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "bare", "basalt"]);
 /** Current SGLang names first. Deprecated aliases still work but log a warning per hit. */
 const SGLANG_SERVER_INFO_PATHS = ["/server_info", "/get_server_info"];
 const SGLANG_MODEL_INFO_PATHS = ["/model_info", "/get_model_info"];
@@ -685,6 +685,11 @@ export class LlmProbe {
             this.backendType = "strata";
             return;
           }
+          if (health?.service === "basalt") {
+            this.serverIsOpenAI = true;
+            this.backendType = "basalt";
+            return;
+          }
           // A JSON object that is not Strata's means another server took the port.
           otherServer = health != null && typeof health === "object" && !Array.isArray(health);
         }
@@ -716,7 +721,8 @@ export class LlmProbe {
       this.backendType !== "radiance" &&
       this.backendType !== "flare" &&
       this.backendType !== "pico" &&
-      this.backendType !== "ignis"
+      this.backendType !== "ignis" &&
+      this.backendType !== "basalt"
     ) {
       const slotUrl = `${this.baseUrl}/slots`;
       try {
@@ -1032,6 +1038,15 @@ export class LlmProbe {
     );
   }
 
+  static _metricsLookLikeBare(body) {
+    return /(?:^|\n)bare_(?:tokens_generated_total|requests_total)(?:\{|\s)/m.test(String(body || ""));
+  }
+
+  static _bareVersion(body) {
+    const labeled = /bare_build_info\{[^}]*\bversion="([^"]+)"/.exec(String(body || ""));
+    return labeled ? labeled[1] : null;
+  }
+
   // ─── OpenAI-compatible path (vLLM/sglang/ds4) ────────────
   async _probeOpenAICompatible() {
     const now = Date.now();
@@ -1104,6 +1119,17 @@ export class LlmProbe {
       } else if (/radiance/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "radiance";
       }
+    }
+
+    if (this.backendType === "basalt") {
+      const res = await this._fetch(`${this.baseUrl}/metrics`, LLM_PROBE_TIMEOUT_MS, {
+        headers: { Accept: "application/json" },
+      });
+      const auth = this._noteAuthStatus(res.status);
+      if (auth === "auth") return this._getSnapshot();
+      if (res.ok) this._applyBasaltMetrics(await res.json().catch(() => null));
+      else this._clearBasaltRates();
+      return this._getSnapshot();
     }
 
     if (this.backendType === "strata") {
@@ -1306,7 +1332,8 @@ export class LlmProbe {
       this.backendType === "ds4" ||
       this.backendType === "q27" ||
       this.backendType === "splash" ||
-      this.backendType === "sglang";
+      this.backendType === "sglang" ||
+      this.backendType === "bare";
     if (wantsPrometheus) {
       try {
         const metricsRes = await this._fetch(`${this.baseUrl}/metrics`);
@@ -1330,6 +1357,12 @@ export class LlmProbe {
           ) {
             this.backendType = "splash";
             this._applySplashMetrics(txt, dtSec);
+          } else if (
+            this.backendType === "bare" ||
+            ((this.backendType == null || this.backendType === "vllm") && LlmProbe._metricsLookLikeBare(txt))
+          ) {
+            this.backendType = "bare";
+            this._applyBareMetrics(txt, dtSec);
           } else {
             // Only claim vLLM when the backend is still unclassified — a
             // positively-identified backend (LM Studio, tensorfold, …) must not
@@ -1925,6 +1958,53 @@ export class LlmProbe {
   }
 
   /**
+   * Apply BARE Prometheus /metrics. Token totals are counters, so the shown
+   * rate is the delta since the previous sample and idle reads as 0. The
+   * `bare_last_*` gauges keep the previous request and are not the live rate.
+   * A version is recorded only when the exposition publishes one.
+   * @param {string} txt
+   * @param {number} dtSec
+   */
+  _applyBareMetrics(txt, dtSec) {
+    const counter = (name) => {
+      const v = this._getPromMetric(txt, name);
+      return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+    };
+    const version = LlmProbe._bareVersion(txt);
+    if (version) this.engineVersion = version;
+    const decoded = counter("bare_tokens_generated_total");
+    const prompt = counter("bare_prompt_tokens_total");
+    const cached = counter("bare_prefix_cached_tokens_total");
+    if (decoded == null) {
+      this._markUnmeasured("metrics had no BARE token counters");
+      return;
+    }
+    const computed = prompt != null && cached != null ? Math.max(0, prompt - cached) : prompt;
+    const before = this._bareBase;
+    let why = null;
+    if (!before) why = "no earlier sample to measure against";
+    else if (!(dtSec > 0 && dtSec < 10)) why = "no earlier sample within 10 s to measure against";
+    else if (decoded < before.out || (computed != null && before.in != null && computed < before.in)) why = "engine counters restarted";
+    this._bareBase = { out: decoded, in: computed };
+    if (why) {
+      this._markUnmeasured(why, { reseed: false });
+    } else {
+      this.measurementValid = true;
+      this.measurementError = null;
+      this.generationTps = Math.round(((decoded - before.out) / dtSec) * 100) / 100;
+      if (computed != null && before.in != null) this.prefillTps = Math.round(((computed - before.in) / dtSec) * 100) / 100;
+    }
+    this.totalOutputTokens = decoded;
+    if (prompt != null) this.totalPromptTokens = prompt;
+    if (cached != null) this.totalCachedTokens = cached;
+    const active = counter("bare_active_requests");
+    if (active != null) {
+      this.requestsRunning = active;
+      this.requestsWaiting = 0;
+    }
+  }
+
+  /**
    * Apply Splash (incoai/splash) Prometheus /metrics.
    *
    * Live tok/s are counter deltas like the ds4/q27 paths, so idle → 0. The
@@ -2203,6 +2283,57 @@ export class LlmProbe {
     const ctx = Number(stats.model?.ctx);
     if (Number.isFinite(ctx) && ctx > 0) this.contextLength = Math.round(ctx);
     if (stats.model?.id) applyModelRef(this, stats.model.id);
+  }
+
+  _clearBasaltRates() {
+    this.generationTps = 0;
+    this.prefillTps = 0;
+    this.decodeActive = false;
+    this.prefillActive = false;
+    this.generationTpsSource = null;
+  }
+
+  /**
+   * Basalt's /metrics is one JSON document, not Prometheus text.
+   * Live tok/s is null while idle. The expert-slot arrays in that document are not rates.
+   * @param {unknown} data
+   */
+  _applyBasaltMetrics(data) {
+    this._clearBasaltRates();
+    const root = data && typeof data === "object" && !Array.isArray(data) ? /** @type {Record<string, any>} */ (data) : null;
+    const live = root?.live;
+    const engine = root?.engine;
+    if (!live || typeof live !== "object" || Array.isArray(live)) return;
+    const nonnegative = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+    const rate = (value) => Math.round(value * 100) / 100;
+    const tok = nonnegative(live.tok_s);
+    const prefill = nonnegative(live.prefill_tok_s_mean);
+    const phase = typeof live.phase === "string" ? live.phase : "";
+    const state = typeof live.state === "string" ? live.state : "";
+    if (tok != null) {
+      this.generationTps = rate(tok);
+      this.generationTpsSource = "window";
+      this.decodeActive = tok > 0 || state === "generating" || phase === "decode";
+    }
+    if (prefill != null) {
+      this.prefillTps = rate(prefill);
+      this.prefillActive = prefill > 0 && (state === "reading" || phase === "prefill" || tok == null || tok === 0);
+    }
+    const slots = live.slots;
+    if (slots && typeof slots === "object" && !Array.isArray(slots)) {
+      const total = nonnegative(slots.total);
+      const active = nonnegative(slots.active);
+      if (total != null) this.slotsTotal = Math.round(total);
+      if (active != null) this.slotsActive = Math.round(active);
+    }
+    const waiting = nonnegative(live.queued);
+    if (waiting != null) this.requestsWaiting = Math.round(waiting);
+    const running = nonnegative(live.slots?.active);
+    if (running != null) this.requestsRunning = Math.round(running);
+    const maxContext = nonnegative(engine?.max_context);
+    if (maxContext > 0) this.contextLength = maxContext;
+    const version = typeof engine?.version === "string" ? engine.version.trim() : "";
+    if (version) this.engineVersion = version;
   }
 
   _clearStrataRates() {
@@ -4218,14 +4349,14 @@ export class LlmProbe {
       modelId: this.models.length > 1 ? this.models[0] : this.modelId || null,
       modelPath: this.modelPath || null,
       /**
-       * Only vLLM, TensorFold and ignis report a version we read today; other backends stay null.
+       * Only vLLM, TensorFold, ignis, BARE and Basalt report a version we read today; other backends stay null.
        * A probe that is no longer measuring (the endpoint closed, or an API key was added so
        * authOpen is false) must not keep presenting the version it last read, for the same
        * reason `models` is cleared below.
        */
       engineVersion:
         metricsLive &&
-        (this.backendType === "vllm" || this.backendType === "tensorfold" || this.backendType === "ignis")
+        (this.backendType === "vllm" || this.backendType === "tensorfold" || this.backendType === "ignis" || this.backendType === "bare" || this.backendType === "basalt")
           ? this.engineVersion
           : null,
       models: metricsLive ? [...this.models] : [],

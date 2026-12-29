@@ -7,6 +7,7 @@
  */
 export const BACKEND_LABELS = Object.freeze({
   vllm: "vLLM",
+  bare: "BARE",
   "llama.cpp": "llama.cpp",
   sglang: "SGLang",
   lmstudio: "LM Studio",
@@ -23,6 +24,7 @@ export const BACKEND_LABELS = Object.freeze({
   splash: "Splash",
   pico: "Pico",
   ignis: "ignis",
+  basalt: "Basalt",
 });
 
 /**

@@ -108,6 +108,19 @@ test("engineRecordFromModels: a plain vLLM/llama.cpp entry keeps the model and c
   assert.equal(engineRecordFromModels(null).modelId, null);
 });
 
+test("engineRecordFromModels: owned_by bare replaces a vllm fallback and keeps a specific hint", () => {
+  const bare = engineRecordFromModels(
+    { data: [{ id: "thinkingmachines/Inkling-2-Mini", owned_by: "bare" }] },
+    { backend: "vllm" }
+  );
+  assert.equal(bare.backend, "bare");
+  const kept = engineRecordFromModels(
+    { data: [{ id: "m", owned_by: "vllm" }] },
+    { backend: "tensorfold" }
+  );
+  assert.equal(kept.backend, "tensorfold");
+});
+
 test("probePromptLogprobs: vLLM shape, actual token outside the top-K, advertised cap", async () => {
   const calls = [];
   const fetchImpl = async (url, init) => {

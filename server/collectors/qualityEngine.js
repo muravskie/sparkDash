@@ -24,7 +24,7 @@ const CAP_LADDER = [128, 20, 5];
 
 /** owned_by values that name the engine itself (mirrors LlmProbe's set). */
 const OWNED_BY_ENGINES = new Set([
-  "locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "vllm",
+  "locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "vllm", "bare",
 ]);
 
 const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : null);
@@ -41,8 +41,12 @@ export function engineRecordFromModels(modelsJson, extras = {}) {
   const m = (wanted && list.find((x) => x?.id === wanted)) || list[0] || null;
   const tf = m?.tensorfold && typeof m.tensorfold === "object" ? m.tensorfold : null;
   const owned = str(m?.owned_by);
-  const backend =
-    str(extras.backend) || (owned && OWNED_BY_ENGINES.has(owned.toLowerCase()) ? owned.toLowerCase() : null);
+  // A probe hint of "vllm" is the fallback for any unnamed OpenAI server. An engine that names
+  // itself on the model card (BARE does) replaces that fallback. A specific hint still wins.
+  const hinted = str(extras.backend);
+  const hintedId = hinted ? hinted.toLowerCase() : null;
+  const ownedEngine = owned && OWNED_BY_ENGINES.has(owned.toLowerCase()) ? owned.toLowerCase() : null;
+  const backend = hintedId && hintedId !== "vllm" ? hinted : ownedEngine || hinted;
   const health = extras.health && typeof extras.health === "object" ? extras.health : null;
   const version = extras.version && typeof extras.version === "object" ? extras.version : null;
   const ctx = num(m?.max_model_len ?? m?.context_length ?? m?.meta?.n_ctx_train);
@@ -99,6 +103,30 @@ async function postJson(fetchImpl, url, body, { apiKey = null, signal = null } =
     /* not JSON */
   }
   return { status: res.status, json, text: text.slice(0, 300) };
+}
+
+function bareVersionFromMetrics(text) {
+  if (typeof text !== "string" || !text) return null;
+  const labeled = /bare_build_info\{[^}]*\bversion="([^"]+)"/.exec(text);
+  return labeled ? labeled[1] : null;
+}
+
+async function getText(fetchImpl, url, { apiKey = null, signal = null } = {}) {
+  /** @type {Record<string, string>} */
+  const headers = { Accept: "text/plain" };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  const timeout = AbortSignal.timeout(PROBE_TIMEOUT_MS);
+  try {
+    const res = await fetchImpl(url, {
+      headers,
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      dispatcher: LLM_STREAM_AGENT,
+    });
+    if (!res.ok) return null;
+    return await res.text();
+  } catch {
+    return null;
+  }
 }
 
 async function getJson(fetchImpl, url, { apiKey = null, signal = null } = {}) {
@@ -217,11 +245,18 @@ export async function probeEngine(baseUrl, { modelId = null, apiKey = null, sign
   const models = await getJson(fetchImpl, `${baseUrl}/v1/models`, { apiKey: key, signal });
   const first = Array.isArray(models?.data) ? models.data[0] : null;
   const owned = str(first?.owned_by)?.toLowerCase() || null;
-  const kind = str(backend)?.toLowerCase() || owned;
+  const hinted = str(backend)?.toLowerCase() || null;
+  const named = owned && OWNED_BY_ENGINES.has(owned) ? owned : null;
+  const kind = hinted && hinted !== "vllm" ? hinted : named || hinted || owned;
   // Only the engines that have these endpoints are asked; the others would answer 404 or a web page.
   const health = kind === "tensorfold" ? await getJson(fetchImpl, `${baseUrl}/health`, { apiKey: key, signal }) : null;
   const version = kind === "vllm" ? await getJson(fetchImpl, `${baseUrl}/version`, { apiKey: key, signal }) : null;
-  const record = engineRecordFromModels(models, { backend, health, version, modelId });
+  const record = engineRecordFromModels(models, { backend: kind, health, version, modelId });
+  if (record.backend === "bare" && !record.engineVersion && !signal?.aborted) {
+    const metrics = await getText(fetchImpl, `${baseUrl}/metrics`, { apiKey: key, signal });
+    const bareVersion = bareVersionFromMetrics(metrics);
+    if (bareVersion) record.engineVersion = bareVersion;
+  }
   let capabilities = null;
   if (logprobs && !signal?.aborted) {
     capabilities = await probePromptLogprobs(baseUrl, modelId || record.modelId, {

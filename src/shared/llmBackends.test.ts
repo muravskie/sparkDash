@@ -13,6 +13,10 @@ describe("backendLabel", () => {
   it("names the ignis engine", () => {
     expect(backendLabel("ignis")).toBe("ignis");
   });
+
+  it("names the Basalt engine", () => {
+    expect(backendLabel("basalt")).toBe("Basalt");
+  });
 });
 
 describe("preferRegistryEngine", () => {
