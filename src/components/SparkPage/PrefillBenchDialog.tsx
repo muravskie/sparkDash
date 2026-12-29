@@ -26,7 +26,8 @@ import {
   prefillCeilingFor,
 } from "../../shared/prefillBench.js";
 import { prefillFitsContext } from "../../shared/contextFit.js";
-import { HistoryTable, PageCard, PageEmpty, PageLayout } from "../bench/sparkdash/pageParts";
+import { HistoryTable, PageCard, PageEmpty, PageLayout, ShowArchivedCheck } from "../bench/sparkdash/pageParts";
+import { useBenchArchive, visibleArchived } from "../bench/sparkdash/benchArchive";
 import { prefillHistoryRow } from "../bench/sparkdash/historyRows";
 import { ThroughputCompare } from "./ThroughputCompare";
 import { checkPrefillComparable, comparePrefillRuns } from "./throughputCompare";
@@ -247,6 +248,8 @@ export function PrefillBenchDialog({
   const isPage = variant === "page";
   const open = isPage || openProp;
   const [history, setHistory] = useState<PrefillBenchJob[]>([]);
+  const [showArchived, setShowArchived] = useState(false);
+  const archivedPrefill = useBenchArchive("prefill");
   const [selected, setSelected] = useState<number[]>(() => defaultSelected(contextLength));
   const [customDraft, setCustomDraft] = useState("");
   const [job, setJob] = useState<PrefillBenchJob | null>(null);
@@ -829,7 +832,10 @@ export function PrefillBenchDialog({
           </PageEmpty>
         )}
         {history.length > 0 && (
-          <PageCard title={t("dialog.history", { count: history.length })}>
+          <PageCard
+            title={t("dialog.history", { count: visibleArchived(history, archivedPrefill, (entry) => entry.benchId, showArchived).length })}
+            tools={<ShowArchivedCheck checked={showArchived} onChange={setShowArchived} />}
+          >
             <HistoryTable
               rows={history.map((entry) => prefillHistoryRow(entry, historyLabels, profileEngine))}
               activeId={job?.benchId ?? null}
@@ -838,6 +844,8 @@ export function PrefillBenchDialog({
               onCompare={showResults && job.results.length > 0 ? setCompareId : undefined}
               compareId={compareId}
               busy={isRunning || starting}
+              archiveKind="prefill"
+              showArchived={showArchived}
             />
           </PageCard>
         )}

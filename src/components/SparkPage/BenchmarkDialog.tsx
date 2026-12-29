@@ -18,7 +18,8 @@ import { BenchSwitcher, type BenchKind } from "./BenchSwitcher";
 import { XIcon } from "../ui/icons";
 import { buildDecodeShareCard, shareCardFileName } from "./benchShareCard";
 import { useShareCardLabels } from "../bench/tooleval/shareCardLabels";
-import { HistoryTable, PageCard, PageEmpty, PageLayout } from "../bench/sparkdash/pageParts";
+import { HistoryTable, PageCard, PageEmpty, PageLayout, ShowArchivedCheck } from "../bench/sparkdash/pageParts";
+import { useBenchArchive, visibleArchived } from "../bench/sparkdash/benchArchive";
 import { decodeHistoryRow } from "../bench/sparkdash/historyRows";
 import { LiveTps } from "../bench/sparkdash/LiveTps";
 import { formatDuration } from "../../shared/formatDuration";
@@ -306,6 +307,8 @@ export function BenchmarkDialog({
   const isPage = variant === "page";
   const open = isPage || openProp;
   const [history, setHistory] = useState<DecodeBenchJob[]>([]);
+  const [showArchived, setShowArchived] = useState(false);
+  const archivedDecode = useBenchArchive("decode");
   const [selected, setSelected] = useState<number[]>([...DEFAULT_SELECTED]);
   const [maxTokensDraft, setMaxTokensDraft] = useState(String(DEFAULT_MAX_TOKENS));
   const [promptTypes, setPromptTypes] = useState<PromptType[]>([DEFAULT_PROMPT_TYPE]);
@@ -1105,7 +1108,10 @@ export function BenchmarkDialog({
           </PageEmpty>
         )}
         {history.length > 0 && (
-          <PageCard title={t("dialog.history", { count: history.length })}>
+          <PageCard
+            title={t("dialog.history", { count: visibleArchived(history, archivedDecode, (entry) => entry.benchId, showArchived).length })}
+            tools={<ShowArchivedCheck checked={showArchived} onChange={setShowArchived} />}
+          >
             {decodeBenchSamplingMixed(history.map((h) => h.config)) && (
               <p className="bench-sheet__hint" role="note">
                 {t("decode.mixedHistory")}
@@ -1119,6 +1125,8 @@ export function BenchmarkDialog({
               onCompare={showResults && job.results.length > 0 ? setCompareId : undefined}
               compareId={compareId}
               busy={isRunning || starting}
+              archiveKind="decode"
+              showArchived={showArchived}
             />
           </PageCard>
         )}

@@ -72,7 +72,8 @@ import {
 import { compareDivergence } from "../../shared/qualityDivergence.js";
 import { plainVerdict, type AreaVerdict } from "./qualityVerdict";
 import { QUALITY_CATEGORY_INFO } from "./qualityCategoryInfo";
-import { HistoryTable, PageCard, PageEmpty, PageLayout } from "../bench/sparkdash/pageParts";
+import { HistoryTable, PageCard, PageEmpty, PageLayout, ShowArchivedCheck } from "../bench/sparkdash/pageParts";
+import { useBenchArchive, visibleArchived } from "../bench/sparkdash/benchArchive";
 import { qualityHistoryRow } from "../bench/sparkdash/historyRows";
 import { formatContextSize } from "../../shared/prefillBench.js";
 import { formatLlmBaseUrl } from "../../shared/llmTarget.js";
@@ -1381,6 +1382,8 @@ export function QualityBenchDialog({
   const [noiseFloor, setNoiseFloor] = useState(false);
   const [job, setJob] = useState<QualityBenchJob | null>(null);
   const [history, setHistory] = useState<QualityBenchJob[]>([]);
+  const [showArchived, setShowArchived] = useState(false);
+  const archivedQuality = useBenchArchive("quality");
   // WP4: other units' saved runs (compare targets) and the pinned references per model family.
   const [fleetRuns, setFleetRuns] = useState<QualityBenchJob[]>([]);
   const [references, setReferences] = useState<Record<string, QualityReference>>({});
@@ -2246,24 +2249,27 @@ export function QualityBenchDialog({
         )}
         {(history.length > 0 || historyScope !== "all") && (
           <PageCard
-            title={t("dialog.history", { count: history.length })}
+            title={t("dialog.history", { count: visibleArchived(history, archivedQuality, (entry) => entry.benchId, showArchived).length })}
             tools={
-              <label className="q-pick">
-                <span>{t("quality.show")}</span>
-                <select
-                  value={String(historyScope)}
-                  onChange={(e) => setHistoryScope(e.target.value === "all" ? "all" : Number(e.target.value))}
-                  aria-label={t("quality.historyScope")}
-                >
-                  <option value="all">{t("quality.allPorts")}</option>
-                  {scopePorts.map((p) => (
-                    <option key={p} value={p}>
-                      {t("quality.port", { port: p })}
-                      {p === benchPort ? " (selected)" : ""}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <>
+                <label className="q-pick">
+                  <span>{t("quality.show")}</span>
+                  <select
+                    value={String(historyScope)}
+                    onChange={(e) => setHistoryScope(e.target.value === "all" ? "all" : Number(e.target.value))}
+                    aria-label={t("quality.historyScope")}
+                  >
+                    <option value="all">{t("quality.allPorts")}</option>
+                    {scopePorts.map((p) => (
+                      <option key={p} value={p}>
+                        {t("quality.port", { port: p })}
+                        {p === benchPort ? " (selected)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <ShowArchivedCheck checked={showArchived} onChange={setShowArchived} />
+              </>
             }
           >
             <HistoryTable
@@ -2275,6 +2281,8 @@ export function QualityBenchDialog({
               compareId={compareId}
               onDelete={(id) => void handleDelete(id)}
               busy={isRunning || starting}
+              archiveKind="quality"
+              showArchived={showArchived}
             />
           </PageCard>
         )}

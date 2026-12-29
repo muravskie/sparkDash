@@ -16,6 +16,7 @@ import { Notice, Skeleton } from "./parts";
 import { engineLabel } from "../../../shared/llmBackends.js";
 import { CATEGORY_NAMES } from "./normalize";
 import { statusLabel, statusTone } from "./status";
+import { setBenchArchived, useBenchArchive, visibleArchived } from "../sparkdash/benchArchive";
 
 interface HistoryProps {
   sparkId: string;
@@ -47,6 +48,8 @@ export function History({ sparkId, sparkName, type, runs, error, followedId, vie
   const [picked, setPicked] = useState<string[]>([]);
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const archived = useBenchArchive("toolEval");
   // A finished run from another Spark: compared against the one ticked run here (A = this Spark, B = the other).
   const [other, setOther] = useState<ToolEvalRun | null>(null);
   const [crossOpen, setCrossOpen] = useState(false);
@@ -80,11 +83,19 @@ export function History({ sparkId, sparkName, type, runs, error, followedId, vie
     );
   }
 
+  const visible = visibleArchived(runs, archived, (run) => run.id, showArchived);
+
   return (
     <div className="te-history">
-      <p className="te-note">
-        {t("history.compareHelp")}
-      </p>
+      <div className="te-history__head">
+        <p className="te-note">
+          {t("history.compareHelp")}
+        </p>
+        <label className="bp-show-archived">
+          <input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} />
+          <span>{t("history.showArchived")}</span>
+        </label>
+      </div>
       {otherSparks.length ? (
         <div className="te-xspark__toggle">
           <button
@@ -115,8 +126,9 @@ export function History({ sparkId, sparkName, type, runs, error, followedId, vie
           }}
         />
       ) : null}
+      {visible.length === 0 ? <p className="te-faint">{t("history.archivedHidden")}</p> : null}
       <ul className="te-runs">
-        {runs.map((r) => {
+        {visible.map((r) => {
           const stuck = r.status === "running" && r.id !== followedId;
           const dur = r.finishedAt ? (r.finishedAt - r.startedAt) / 1000 : null;
           return (
@@ -128,6 +140,15 @@ export function History({ sparkId, sparkName, type, runs, error, followedId, vie
                 <div className="te-run__title">
                   <b>{r.label || fmtDate(r.startedAt)}</b>
                   <Tag tone={statusTone(r.status)}>{statusLabel(r.status, !stuck, presentation)}</Tag>
+                  <label className="te-run__archive">
+                    <input
+                      type="checkbox"
+                      checked={archived.has(r.id)}
+                      aria-label={t("history.archiveRun")}
+                      onChange={(event) => setBenchArchived("toolEval", r.id, event.target.checked)}
+                    />
+                    <span>{t("history.archive")}</span>
+                  </label>
                   {r.summary?.rating ? <span className="te-faint">{r.summary.rating}</span> : null}
                 </div>
                 <div className="te-faint te-run__sub">

@@ -10,6 +10,7 @@ Format: version sections are listed newest first.
 ## [Unreleased]
 
 ### Added
+- **Saved benchmark runs can be archived.** Decode, Prefill, Quality, and Tool Eval history hide archived rows until Show Archived is on. The archive lives in the browser.
 - **Quality has a Sprint suite.** Tokenizer and Follow run in full, the other generation categories run a short slice, and a hard MATH / MMLU-Pro / Track slice is scored beside the headline.
 - **Decode and Quality can send a reasoning effort while thinking is on.** Empty leaves the model default. Thinking-off requests stay at effort 0 so the extra field cannot turn reasoning back on.
 - **Decode, Prefill, and Quality can run against a Playground provider.** The server resolves OpenRouter or OpenCode Go, keeps the API key, and rewrites hosted chat requests so local engine fields are not sent.

@@ -285,6 +285,28 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  margin-left: auto;
+}
+.bp-show-archived {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--color-muted);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.bp-show-archived input,
+.bp-archive input,
+.te-run__archive input {
+  width: auto;
+  accent-color: var(--color-accent);
+}
+.bp-table .bp-archive {
+  text-align: center;
+  width: 1%;
+  white-space: nowrap;
 }
 .bp-port-filter {
   display: inline-flex;

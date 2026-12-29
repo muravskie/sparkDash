@@ -56,8 +56,9 @@
   "pageParts": { "runConfiguration": "运行配置", "configuration": "配置" },
   "history": {
     "date": "日期", "model": "模型", "result": "结果", "actions": "操作",
-    "open": "打开", "view": "查看", "comparing": "正在比较", "compare": "比较",
-    "delete": "删除", "deleteTitle": "从历史记录中移除此运行", "peakAt": "峰值位于", "streamAtOne": "/流，位于 ×1", "startContext": "起始上下文", "bestAt": "最佳位于", "category": "个类别", "categories": "个类别"
+    "open": "打开", "view": "查看", "comparing": "正在比较", "compared": "已比较", "compare": "比较",
+    "delete": "删除", "deleteTitle": "从历史记录中移除此运行", "peakAt": "峰值位于", "streamAtOne": "/流，位于 ×1", "startContext": "起始上下文", "bestAt": "最佳位于", "category": "个类别", "categories": "个类别",
+    "archive": "归档", "archiveRun": "归档此次运行", "showArchived": "显示已归档", "archivedHidden": "已归档的运行已隐藏。勾选“显示已归档”即可查看。"
   },
   "dialog": {
     "model": "模型", "running": "运行中", "completedLevels": "已完成级别", "load": "负载", "aggregate": "聚合", "stream": "单流",

@@ -1376,6 +1376,40 @@
   gap: 12px;
   min-width: 0;
 }
+.te-history__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.te-history__head .te-note {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+.te-history .bp-show-archived {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--color-muted);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.te-run__archive {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.te-history .bp-show-archived input,
+.te-run__archive input {
+  width: auto;
+  accent-color: var(--color-accent);
+}
 .te-runs {
   display: flex;
   flex-direction: column;

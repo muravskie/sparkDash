@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import "../../../styles/benchpages.css";
 import type { HistoryRow } from "./historyRows";
 import { useTranslation } from "react-i18next";
+import { setBenchArchived, useBenchArchive, visibleArchived, type BenchArchiveKind } from "./benchArchive";
 
 /** Two-column page body: run configuration on the left, progress / results / history on the right. */
 export function PageLayout({
@@ -59,6 +60,17 @@ export function PageEmpty({ title, children }: { title: string; children: ReactN
   );
 }
 
+/** Checkbox on a table heading line. Archived rows stay hidden until this is on. */
+export function ShowArchivedCheck({ checked, onChange }: { checked: boolean; onChange: (next: boolean) => void }) {
+  const { t } = useTranslation("benchmarks");
+  return (
+    <label className="bp-show-archived">
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <span>{t("history.showArchived")}</span>
+    </label>
+  );
+}
+
 const STATUS_TONE: Record<HistoryRow["status"], string> = {
   running: "tag--info",
   completed: "tag--good",
@@ -85,6 +97,8 @@ export function HistoryTable({
   compareId,
   onDelete,
   busy,
+  archiveKind,
+  showArchived = false,
 }: {
   rows: readonly HistoryRow[];
   activeId: string | null;
@@ -97,10 +111,15 @@ export function HistoryTable({
   onDelete?: (id: string) => void;
   /** A run is in flight, so opening another would replace its live view. */
   busy: boolean;
+  archiveKind: BenchArchiveKind;
+  showArchived?: boolean;
 }) {
   const { t } = useTranslation("benchmarks");
+  const archived = useBenchArchive(archiveKind);
+  const visible = visibleArchived(rows, archived, (row) => row.id, showArchived);
   return (
     <div className="bp-table-wrap">
+      {visible.length === 0 ? <p className="bench-sheet__hint">{t("history.archivedHidden")}</p> : null}
       <table className="bp-table">
         <thead>
           <tr>
@@ -108,11 +127,12 @@ export function HistoryTable({
             <th>{labelHeader}</th>
             <th className="bp-model">{t("history.model")}</th>
             <th className="bp-num">{t("history.result")}</th>
+            <th className="bp-archive">{t("history.archive")}</th>
             <th aria-label={t("history.actions")} />
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => (
+          {visible.map((r) => (
             <tr key={r.id} className={r.id === activeId ? "is-active" : undefined}>
               <td className="bp-nowrap">
                 {formatWhen(r.startedAt)}
@@ -128,6 +148,14 @@ export function HistoryTable({
               <td className="bp-num">
                 <strong>{r.headline}</strong>
                 {r.detail ? <small>{r.detail}</small> : null}
+              </td>
+              <td className="bp-archive">
+                <input
+                  type="checkbox"
+                  checked={archived.has(r.id)}
+                  aria-label={t("history.archiveRun")}
+                  onChange={(event) => setBenchArchived(archiveKind, r.id, event.target.checked)}
+                />
               </td>
               <td className="bp-row-actions">
                 <button
@@ -145,7 +173,7 @@ export function HistoryTable({
                     disabled={busy || r.id === compareId}
                     onClick={() => onCompare(r.id)}
                   >
-                  {r.id === compareId ? t("history.comparing") : t("history.compare")}
+                  {r.id === compareId ? t("history.compared") : t("history.compare")}
                   </button>
                 ) : null}
                 {onDelete && r.status !== "running" ? (

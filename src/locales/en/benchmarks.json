@@ -56,8 +56,9 @@
   "pageParts": { "runConfiguration": "Run configuration", "configuration": "Configuration" },
   "history": {
     "date": "Date", "model": "Model", "result": "Result", "actions": "Actions",
-    "open": "Open", "view": "View", "comparing": "Comparing", "compare": "Compare",
-    "delete": "Delete", "deleteTitle": "Remove this run from the history", "peakAt": "peak at", "streamAtOne": "/stream at ×1", "startContext": "start ctx", "bestAt": "best at", "category": "category", "categories": "categories"
+    "open": "Open", "view": "View", "comparing": "Comparing", "compared": "Compared", "compare": "Compare",
+    "delete": "Delete", "deleteTitle": "Remove this run from the history", "peakAt": "peak at", "streamAtOne": "/stream at ×1", "startContext": "start ctx", "bestAt": "best at", "category": "category", "categories": "categories",
+    "archive": "Archive", "archiveRun": "Archive this run", "showArchived": "Show Archived", "archivedHidden": "Archived runs are hidden. Check Show Archived to see them."
   },
   "dialog": {
     "model": "Model", "running": "Running", "completedLevels": "Completed levels", "load": "Load", "aggregate": "Aggregate", "stream": "Stream",
