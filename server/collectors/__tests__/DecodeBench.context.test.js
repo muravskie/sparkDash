@@ -67,6 +67,11 @@ function fakeServer({ cache = true } = {}) {
     let raw = "";
     req.on("data", (c) => (raw += c));
     req.on("end", () => {
+      if (req.method !== "POST" || !raw) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
       const body = JSON.parse(raw);
       const prompt = body.messages[0].content;
       const hit = cache && seen.has(prompt);
@@ -176,6 +181,60 @@ test("without contextTokens the wave sends no prefill pass", async () => {
     assert.deepEqual(log.map((l) => l.maxTokens), [64, 64]);
     assert.equal(wave.contextTokens, undefined);
     assert.equal(wave.contextCache, undefined);
+  } finally {
+    server.close();
+  }
+});
+
+test("thinking-mode context prefill budgets 8 tokens so a stripped <think> token does not fail with no first token (#494)", async () => {
+  const seenMaxTokens = [];
+  const server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => {
+      if (req.method !== "POST" || !raw) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      const body = JSON.parse(raw);
+      seenMaxTokens.push(body.max_tokens);
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      // Token 1 is a stripped <think> control token (empty delta); token 2 emits reasoning text.
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: {} }] })}\n\n`);
+      if (body.max_tokens > 1) {
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: "step" } }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "ok" } }] })}\n\n`);
+      }
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const wave = await runWave(`http://127.0.0.1:${server.address().port}`, { concurrency: 1, thinking: true });
+    assert.equal(seenMaxTokens[0], 8);
+    assert.equal(wave.error, null);
+    assert.equal(wave.streamsOk, 1);
+  } finally {
+    server.close();
+  }
+});
+
+test("failed context prefill preserves stream debug traces when debug is true (#494)", async () => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "length" }] })}\n\n`);
+    res.write("data: [DONE]\n\n");
+    res.end();
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const wave = await runWave(`http://127.0.0.1:${server.address().port}`, { concurrency: 1, debug: true });
+    assert.match(wave.error, /no first token/);
+    assert.equal(wave.streams.length, 1);
+    assert.equal(wave.streams[0].http?.status, 200);
+    assert.equal(wave.streams[0].http?.finishReason, "length");
   } finally {
     server.close();
   }

@@ -2710,6 +2710,8 @@ export interface ToolEvalStatus {
   reachable?: boolean;
   installed: boolean;
   version: string | null;
+  /** PEP 610 `direct_url.json` commit, when the install recorded one. */
+  commit?: string | null;
   path: string | null;
   uv: string | null;
   python: string | null;

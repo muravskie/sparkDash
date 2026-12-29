@@ -186,8 +186,9 @@ async function warmupDecode({
 /**
  * Prefill each stream's context into the server's KV, one stream at a time (so a big context
  * is never evicted by its neighbours' prefills and a failure names the stream). Each request is
- * the exact prompt of the measured pass with a one-token reply, so the measured pass can reuse
- * the prefix cache.
+ * the exact prompt of the measured pass with a short reply, so the measured pass can reuse
+ * the prefix cache. Thinking-mode fills budget 8 tokens so a stripped `<think>` control
+ * token cannot starve the first counted delta.
  * @returns {Promise<{ results: object[], error: string | null }>}
  */
 async function prefillContexts({
@@ -200,10 +201,15 @@ async function prefillContexts({
   temperature,
   thinking,
   topK = null,
+  debug = false,
   onProgress = null,
 }) {
   const url = `${baseUrl}/v1/chat/completions`;
   const timeoutMs = timeoutMsForSize(contextTokens);
+  // Reasoning engines often spend token 1 on an opening <think> control token that
+  // the server's reasoning parser strips before emitting any delta; match PrefillBench's
+  // 8-token budget when thinking is on so a stripped control token cannot starve tFirst.
+  const prefillMaxTokens = thinking ? 8 : 1;
   const results = [];
   for (let i = 0; i < prompts.length; i += 1) {
     if (abortSignal?.aborted) return { results, error: "Cancelled" };
@@ -217,11 +223,12 @@ async function prefillContexts({
       ctrl.abort();
     }, timeoutMs);
     try {
-      const body = decodeRequestBody(modelId, prompts[i], 1, { temperature, thinking, topK });
+      const body = decodeRequestBody(modelId, prompts[i], prefillMaxTokens, { temperature, thinking, topK });
       const r = await runStreamingRequest(url, body, ctrl.signal, {
         retryOnThinking400: true,
         thinking,
         apiKey,
+        debug,
       });
       results.push(r);
       const hasTiming = r.ttftMs > 0 || r.serverPromptMs > 0;
@@ -446,12 +453,13 @@ export async function runConcurrencyWave({
       temperature,
       thinking,
       topK,
+      debug,
       onProgress: onPrefill,
     });
     contextPrefillMs = round2(performance.now() - fillStart);
     fillResults = fill.results;
     if (fill.error) {
-      const empty = emptyWaveResult(concurrency, 0, [], modelId, fill.error, prompts, debug);
+      const empty = emptyWaveResult(concurrency, 0, fill.results, modelId, fill.error, prompts, debug);
       empty.contextTokens = contextTokens;
       empty.contextPrefillMs = contextPrefillMs;
       return empty;

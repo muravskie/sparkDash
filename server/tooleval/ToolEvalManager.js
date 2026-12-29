@@ -310,6 +310,7 @@ export class ToolEvalManager {
       installed: Boolean(kv.BIN),
       path: kv.BIN || null,
       version: kv.VERSION || null,
+      commit: /^[0-9a-f]{7,40}$/i.test(kv.COMMIT ?? "") ? kv.COMMIT.toLowerCase() : null,
       uv: kv.UV || null,
       python: kv.PYTHON || null,
       pythonVersion: kv.PYTHON_VERSION || null,
@@ -327,7 +328,8 @@ export class ToolEvalManager {
     const status = await this.status(spark);
     if (!status.installed) return { installed: false, error: null };
     const m = /\+g([0-9a-f]{7,40})/i.exec(status.version ?? "");
-    const installedCommit = m ? m[1].toLowerCase() : null;
+    const fullInstalled = status.commit || (m ? m[1].toLowerCase() : null);
+    const installedCommit = fullInstalled ? fullInstalled.slice(0, 9) : null;
     const res = await this.runOnce(spark, buildUpdateCheckProgram(), { timeoutMs: 40_000, stdoutOnly: true });
     const kv = {};
     for (const line of res.output.split("\n")) {
@@ -343,8 +345,9 @@ export class ToolEvalManager {
       installedCommit,
       latestCommit: latest,
       latestDate: kv.LATEST_DATE || null,
-      // The installed version carries a short commit hash; unknown when it carries none (a release build).
-      upToDate: installedCommit ? latest.startsWith(installedCommit) : null,
+      // Prefer PEP 610 direct_url.json commit_id, falling back to +g<sha> on version.
+      // Compared with the pinned v3.2.0 commit, not floating HEAD.
+      upToDate: fullInstalled ? (latest.startsWith(fullInstalled) || fullInstalled.startsWith(latest)) : null,
       error: null,
     };
   }

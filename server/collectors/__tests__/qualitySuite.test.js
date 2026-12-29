@@ -308,6 +308,16 @@ test("reason scoring: last 'Answer: J, B', markdown tolerated, content only", ()
   assert.equal(scoreItem({ category: "reason", expected: { jar: 3, box: 77 } }, "Answer: 3, 77").ok, true);
   assert.equal(scoreItem(item, "Answer: 77, 3").ok, false);
   assert.equal(scoreItem(item, "<think>Answer: 3, 77</think>Answer: 0, 0").ok, false);
+  // scoring v6: a unit on either number, as single-number answers take it
+  assert.deepEqual(parseReasonAnswer("Answer: 109 dollars, 31 dollars"), { first: 109, second: 31 });
+  assert.deepEqual(parseReasonAnswer("Answer: 35 dollars, 25 dollars."), { first: 35, second: 25 });
+  assert.deepEqual(parseReasonAnswer("**Answer:** $109, $31 dollars"), { first: 109, second: 31 });
+  assert.deepEqual(parseReasonAnswer("Answer: 40 minutes, 1,250 square feet"), { first: 40, second: 1250 });
+  assert.deepEqual(parseReasonAnswer("Answer: 36 beads, 54"), { first: 36, second: 54 });
+  assert.equal(parseReasonAnswer("Answer: 36 or 37, 24"), null);
+  assert.equal(parseReasonAnswer("Answer: 36, 24 and 25"), null);
+  assert.equal(parseReasonAnswer("Answer: 36 dollars and 24 dollars"), null);
+  assert.equal(parseReasonAnswer("Answer: 36, 24, 25"), null);
 });
 
 test("arith/track scoring: last 'Answer: N', markdown + thousands commas", () => {
@@ -541,6 +551,11 @@ function fakeServer(answerFor, seen) {
     let raw = "";
     req.on("data", (d) => (raw += d));
     req.on("end", () => {
+      if (req.method !== "POST" || !raw) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
       const body = JSON.parse(raw);
       seen.push(body);
       const content = answerFor(body.messages[0].content);
@@ -948,4 +963,11 @@ test("scoring v5: MATH reads \\(…\\) wrappers, matrix row breaks, and tuple co
   assert.equal(parseSingleAnswer("Answer: \\(540\\)"), 540);
   assert.equal(parseSingleAnswer("Answer: 540 (3*3*60)"), 540);
   assert.equal(scoreMath({ expected: "\\frac{3}{4}" }, "Answer: \\(\\frac{3}{5}\\)").ok, false);
+});
+
+test("scoring v6: Reasoning reads a unit on either number of the answer line", () => {
+  assert.ok(SCORING_VERSION >= 6);
+  assert.deepEqual(parseReasonAnswer("Answer: 109 dollars, 31 dollars"), { first: 109, second: 31 });
+  assert.equal(scoreItem({ category: "reason", expected: { first: 109, second: 31 } }, "Answer: 109 dollars, 31 dollars").ok, true);
+  assert.equal(parseReasonAnswer("Answer: 36 or 37, 24"), null);
 });
