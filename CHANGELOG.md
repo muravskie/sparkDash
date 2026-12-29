@@ -15,6 +15,8 @@ Format: version sections are listed newest first.
 - **Playground Prompt runs show an attached filename as the user prompt.** A file-only send such as `2D_Genetic_algorithm.md` already titles the conversation picker; the Prompt runs table now uses that same title, including older rows whose typed prompt was empty.
 
 ### Fixed
+- **Playground and the Decode, Prefill, and Quality panels show the registry engine.** The Models page already named the serving profile's engine, such as `spark.cu v11-lossless 5776b4a`. Those other panels labelled the same port `vllm`, because the probe treats an unnamed OpenAI server as vLLM. They now use the Models-page profile name and engine. Playground still sends requests with the probe backend, so vLLM thinking-budget and presence-penalty fields stay available.
+- **Playground reply status and Prompt runs use the registry engine.** The header already named the serving profile, but saved replies and Prompt runs kept the probe id `vllm`. Those rows now show the registry engine, and older rows that stored the probe id are rewritten when the current target still names that profile.
 - **MATH-500 scoring no longer fails a correct answer for its LaTeX dialect (scoring v5).** `Answer: \(6+9i\)` was read as `\`, because the trailing-working strip treated `\(` as a parenthetical; compact matrix `\\` did not match the reference `\\ `; and `(12,102)` was collapsed to `(12102)` as if the comma were a thousands separator. Saved runs keep their stored replies, so MATH rows can be rescored without re-running the model. Other categories are unchanged.
 
 ## [2.91.0] — 2026-11-22

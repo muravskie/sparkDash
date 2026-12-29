@@ -44,13 +44,33 @@ function optionalText(value: unknown): string | undefined {
 export interface TurnIdentity {
   modelName?: string | null;
   engine?: string | null;
+  /** Probe backend id such as `vllm`. A stored copy of this id yields to the registry engine. */
+  protocolEngine?: string | null;
+}
+
+/**
+ * A stored probe backend id (`vllm`) is the fallback for an unnamed OpenAI server.
+ * When the Models page names a registry engine for the same target, that name replaces it.
+ */
+export function upgradeStoredEngine(
+  stored: string | undefined,
+  live: string | null | undefined,
+  protocol: string | null | undefined,
+  sameTarget: boolean,
+): string | undefined {
+  const current = optionalText(stored);
+  const next = optionalText(live);
+  const probe = optionalText(protocol);
+  if (!current) return sameTarget ? next : undefined;
+  if (sameTarget && next && probe && current === probe && next !== probe) return next;
+  return current;
 }
 
 /** Fill missing model and engine on a saved assistant reply. */
 export function backfillTurnIdentity(message: Message, identity: TurnIdentity | null): Message {
   if (message.role !== 'assistant') return message;
   const modelName = optionalText(message.modelName) || optionalText(identity?.modelName);
-  const engine = optionalText(message.engine) || optionalText(identity?.engine);
+  const engine = upgradeStoredEngine(message.engine, identity?.engine, identity?.protocolEngine, identity != null);
   if (modelName === message.modelName && engine === message.engine) return message;
   const next = {...message};
   if (modelName) next.modelName = modelName; else delete next.modelName;

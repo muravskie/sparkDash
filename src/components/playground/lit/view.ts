@@ -8,7 +8,7 @@ import {asRequestFailure, describeRequestFailure, failureFromResponse, type Requ
 import {defaults, MAX_TOKEN_CHOICES, MAX_OUTPUT_TOKENS, MAX_RESPONSE_CHARS, normalizeSetup, type Attachment, type Message, type Setup, type ToolCall} from './types';
 import {buildRequest} from './request';
 import {importChatRequest} from './import';
-import {conversationTimestamp, HISTORY_KEY, backfillTurnIdentity, boundedConversations, newConversation, parseConversations, type Conversation} from './conversations';
+import {conversationTimestamp, HISTORY_KEY, backfillTurnIdentity, boundedConversations, newConversation, parseConversations, upgradeStoredEngine, type Conversation} from './conversations';
 import {MAX_REPLAY_RUNS, REPLAY_DELETED_KEY, REPLAY_HISTORY_KEY, backfillReplayPrompt, backfillReplayRun, boundedDeletedReplays, boundedReplayRuns, historyReplay, parseDeletedReplays, parseReplayRuns, replayConcurrencyLimit, replayPromptLabel, replayTurnKey, type ReplayIdentity, type ReplayRun} from './replays';
 import {backendLabel} from '../../../shared/llmBackends.js';
 import {turnCostUsd} from '../providerCost';
@@ -267,6 +267,10 @@ export class Playground extends LightElement {
   disconnectedCallback() {super.disconnectedCallback(); this.stopTokenWatch(); this.controller?.abort(); this.stopReplayBatch(); if (this.replayTimer) clearInterval(this.replayTimer); this.defaultsRequest?.abort(); if (this.copyTimer) clearTimeout(this.copyTimer);}
   protected updated(changed: PropertyValues) {
     if (changed.has('model') && ((changed.get('model') as Model | undefined)?.id !== this.model?.id || (changed.get('model') as Model | undefined)?.healthy !== this.model?.healthy)) void this.loadGenerationDefaults();
+    if (changed.has('model')) {
+      const previous = changed.get('model') as Model | undefined;
+      if (previous?.name !== this.model?.name || previous?.displayEngine !== this.model?.displayEngine || previous?.engine !== this.model?.engine) this.backfillSavedIdentity();
+    }
     if ((changed.has('messages') || changed.has('conversationCollapsed') && !this.conversationCollapsed) && this.follow) {
       const box = this.querySelector('.chat-messages'); if (box) box.scrollTop = box.scrollHeight;
     }
@@ -381,7 +385,7 @@ export class Playground extends LightElement {
   private get replayLimit() {return replayConcurrencyLimit(this.model?.id || '', this.generationDefaults?.engine || this.model?.engine);}
   private replayIdentity(): ReplayIdentity | null {
     if (!this.model?.id) return null;
-    return {modelId: this.model.id, modelName: this.model.name, engine: this.model.engine || this.generationDefaults?.engine || null};
+    return {modelId: this.model.id, modelName: this.model.name, engine: this.model.displayEngine || this.model.engine || this.generationDefaults?.engine || null, protocolEngine: this.model.engine || this.generationDefaults?.engine || null};
   }
   private backfillReplayIdentity() {
     const identity = this.replayIdentity();
@@ -430,9 +434,13 @@ export class Playground extends LightElement {
           return matches.length === 1 ? matches[0] : undefined;
         })();
     const sameTarget = conversation.modelId === this.model?.id;
+    const liveEngine = sameTarget ? this.model?.displayEngine || this.model?.engine || this.generationDefaults?.engine : null;
+    const protocolEngine = sameTarget ? this.model?.engine || this.generationDefaults?.engine : null;
+    const runEngine = upgradeStoredEngine(run?.engine, liveEngine, protocolEngine, sameTarget);
     return {
       modelName: run?.modelName || (sameTarget ? this.model?.name : null) || null,
-      engine: run?.engine || (sameTarget ? this.model?.engine || this.generationDefaults?.engine : null) || null,
+      engine: runEngine || liveEngine || null,
+      protocolEngine,
     };
   }
   private backfillTurnIdentities() {
@@ -1007,7 +1015,7 @@ export class Playground extends LightElement {
       const stats = clock.finish(state, ended, !!assistant.interrupted);
       const generated = clock.live(state, ended);
       const cost = usageEstimated ? null : turnCostUsd(state.usage, this.model?.price);
-      const servedEngine = model.engine || this.generationDefaults?.engine || null;
+      const servedEngine = model.displayEngine || model.engine || this.generationDefaults?.engine || null;
       Object.assign(assistant, {
         content: state.content, reasoning: state.reasoning, tool_calls: [...state.toolCalls],
         usage: state.usage, stats, finish: assistant.interrupted ? 'interrupted' : assistant.failure ? 'error' : state.finish,

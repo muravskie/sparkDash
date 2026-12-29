@@ -16,6 +16,7 @@ function modelFor(target: BenchTargetProps, online: boolean): Model {
       name: provider.name,
       healthy: target.providerCredential === true,
       engine: target.engine,
+      displayEngine: target.engine,
       upstreamId: provider.id,
       price: provider.cost,
     };
@@ -26,9 +27,10 @@ function modelFor(target: BenchTargetProps, online: boolean): Model {
     : `port:${target.llmPort}`;
   return {
     id: `${target.sparkId}:${where}`,
-    name: target.modelId || target.sparkName,
+    name: target.profileName || target.modelId || target.sparkName,
     healthy: Boolean(remote) || online,
     engine: target.engine,
+    displayEngine: target.profileEngine || target.engine,
   };
 }
 
@@ -65,7 +67,7 @@ function LlmPlayground({ target, online, probe }: { target: BenchTargetProps; on
     if (el.probe !== probe) el.probe = probe;
     const current = el.model;
     const priceSame = JSON.stringify(current?.price ?? null) === JSON.stringify(model.price ?? null);
-    if (!current || current.id !== model.id || current.name !== model.name || current.healthy !== model.healthy || current.engine !== model.engine || current.upstreamId !== model.upstreamId || !priceSame) {
+    if (!current || current.id !== model.id || current.name !== model.name || current.healthy !== model.healthy || current.engine !== model.engine || current.displayEngine !== model.displayEngine || current.upstreamId !== model.upstreamId || !priceSame) {
       el.model = model;
     }
   });

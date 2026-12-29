@@ -115,9 +115,11 @@ export function engineRecordLine(
         tensorParallel?: number | null;
         speculative?: { enabled?: boolean; kind?: string } | null;
         checkpointSha256?: string | null;
+        gitCommit?: string | null;
       }
     | null
-    | undefined
+    | undefined,
+  registryEngine?: string | null,
 ): string;
 export const QUALITY_GENERATION_CATEGORIES: QualityCategoryId[];
 export const QUALITY_GRADED_CATEGORIES: QualityCategoryId[];

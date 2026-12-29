@@ -3,6 +3,8 @@
  * React dialog (pure, no I/O).
  */
 
+import { engineLabel, preferRegistryEngine } from "./llmBackends.js";
+
 /**
  * Run order and display order. "fidelity" scores a corpus by log-probabilities and "divergence"
  * compares stored replies; neither has a pass rate or enters the overall.
@@ -79,10 +81,11 @@ export const QUALITY_LABEL_MAX = 60;
  *   kvCacheDtype?: string | null, tensorParallel?: number | null, speculative?: { enabled?: boolean, kind?: string } | null,
  *   checkpointSha256?: string | null } | null | undefined} rec
  */
-export function engineRecordLine(rec) {
+export function engineRecordLine(rec, registryEngine) {
   if (!rec) return "";
   const parts = [];
-  if (rec.backend || rec.engineVersion) parts.push([rec.backend, rec.engineVersion].filter(Boolean).join(" "));
+  const named = preferRegistryEngine(registryEngine, rec) || engineLabel(rec.backend, rec.engineVersion || rec.gitCommit);
+  if (named) parts.push(named);
   const q = rec.quantization;
   if (q) parts.push([q.quant_method, q.bits != null ? `${q.bits}-bit` : null, q.scope].filter(Boolean).join(" "));
   if (rec.kvCacheDtype) parts.push(`KV ${rec.kvCacheDtype}`);

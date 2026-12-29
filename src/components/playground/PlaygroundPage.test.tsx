@@ -69,6 +69,42 @@ describe("PlaygroundPage", () => {
     expect(strip?.querySelector("[aria-label='Playground time window']")).toBeTruthy();
   });
 
+  it("shows the registry model and engine instead of the probe backend", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url).includes("/api/sparks/") && String(url).includes("/models") && !String(url).includes("/providers/")) {
+          return {
+            ok: true,
+            json: async () => ({
+              models: [{
+                name: "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+                endpoint: "http://spark.local:8888/v1",
+                runtime: "running",
+                engine: "spark.cu v11-lossless 5776b4a",
+              }],
+            }),
+          };
+        }
+        return { ok: true, json: async () => defaults };
+      })
+    );
+    const { container } = render(<PlaygroundPage sparks={[makeSpark("a")]} />);
+    await vi.waitFor(() => {
+      expect(container.querySelector(".bp-target__row")?.textContent).toContain("spark.cu v11-lossless 5776b4a");
+    });
+    const header = container.querySelector(".bp-target__row")?.textContent || "";
+    expect(header).toContain("mistralai/NemoChonk-Nano-95B-A7B-Preview");
+    expect(header).not.toContain("vLLM");
+    expect(header).not.toContain("vllm");
+    const page = container.querySelector("spark-playground") as Playground;
+    await vi.waitFor(() => {
+      expect(page.model?.displayEngine).toBe("spark.cu v11-lossless 5776b4a");
+    });
+    expect(page.model?.engine).toBe("vllm");
+    expect(page.model?.name).toBe("mistralai/NemoChonk-Nano-95B-A7B-Preview");
+  });
+
   it("keeps Prompt runs collapsed until the heading is opened", async () => {
     vi.stubGlobal(
       "fetch",

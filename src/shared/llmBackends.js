@@ -48,3 +48,20 @@ export function engineLabel(backend, version) {
   if (!ver || name.includes(ver)) return name;
   return `${name} ${ver}`;
 }
+
+/**
+ * A probe that recorded a version replaces a registry label. A probe that only
+ * names a backend, such as vllm on an unnamed OpenAI server, keeps the registry
+ * engine string.
+ * @param {string | null | undefined} stored Registry or previously recorded engine.
+ * @param {{ backend?: string | null, engineVersion?: string | null, gitCommit?: string | null } | null | undefined} record
+ * @returns {string | null}
+ */
+export function preferRegistryEngine(stored, record) {
+  const measured = record ? engineLabel(record.backend, record.engineVersion || record.gitCommit) : null;
+  if (!measured) return stored ?? null;
+  if (!stored || stored === measured) return measured;
+  const measuredHasVersion = Boolean(record?.engineVersion?.trim() || record?.gitCommit?.trim());
+  if (!measuredHasVersion) return stored;
+  return measured;
+}

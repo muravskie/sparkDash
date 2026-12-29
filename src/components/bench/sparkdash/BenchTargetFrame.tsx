@@ -14,6 +14,9 @@ import { ModelPriceTags, ProviderModelMenu } from "./ProviderModelMenu";
 import { useStickyHeight } from "./useStickyHeight";
 import { measuredGenerationTps } from "../../../shared/llmRate";
 import { useTranslation } from "react-i18next";
+import { fetchModels } from "../../models/api";
+import { registryProfile } from "../campaign/campaign";
+import { engineLabel } from "../../../shared/llmBackends.js";
 
 /** Same key the Spark page's Remote launcher uses, so a typed host carries over. */
 const REMOTE_STORAGE_KEY = "sparkdash.remote-bench-target";
@@ -24,6 +27,12 @@ const PROVIDERS = [
   { id: "opencode", label: "OpenCode" },
   { id: "openrouter", label: "OpenRouter" },
 ] as const;
+
+function portOnSpark(spark: SparkSnapshot | null, portPick: number | null): number {
+  const ports = spark?.llmPorts?.length ? spark.llmPorts : spark?.llmPort ? [spark.llmPort] : [];
+  const portIndex = Math.max(0, portPick != null ? ports.indexOf(portPick) : 0);
+  return ports[portIndex] ?? spark?.llmPort ?? 8888;
+}
 
 function modelStorageKey(providerId: string) {
   return providerId === "opencode-go" ? OPENCODE_MODEL_KEY : `sparkdash.playground-${providerId}-model`;
@@ -102,6 +111,10 @@ export interface BenchTargetProps {
   remoteTarget: LlmBenchTarget | null;
   engine: string | null;
   engineVersion: string | null;
+  /** Registry profile name, the Models page row. Null until that list loads. */
+  profileName: string | null;
+  /** Engine name and version from that same row. */
+  profileEngine: string | null;
   posture: { label: string; level: "ok" | "warn" | "danger" } | null;
   shareImage: boolean;
   /** Live generation tok/s from the monitor; null for a Remote target. */
@@ -122,12 +135,15 @@ export function BenchTargetFrame({
   spark,
   benchShareImage = false,
   remoteForm = "host",
+  registryIdentity = true,
   children,
 }: {
   spark: SparkSnapshot | null;
   benchShareImage?: boolean;
   /** Playground lists a provider instead of a typed host. Bench pages keep the host. */
   remoteForm?: "host" | "provider";
+  /** Show the controller profile name and engine version in the header row. */
+  registryIdentity?: boolean;
   children: (target: BenchTargetProps) => ReactNode;
 }) {
   const { t } = useTranslation("benchmarks");
@@ -147,6 +163,7 @@ export function BenchTargetFrame({
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [credential, setCredential] = useState<boolean | null>(null);
   const [modelPick, setModelPick] = useState(() => readStoredModel("opencode-go"));
+  const [serving, setServing] = useState<{ name: string; engine: string } | null>(null);
   const catalogAbort = useRef<AbortController | null>(null);
 
   const loadProviderCatalog = useCallback((refresh: boolean) => {
@@ -201,6 +218,21 @@ export function BenchTargetFrame({
     loadProviderCatalog(false);
     return () => catalogAbort.current?.abort();
   }, [remoteForm, mode, providerId, loadProviderCatalog]);
+
+  const registryPort = portOnSpark(spark, portPick);
+  const sparkId = spark?.id ?? "";
+  useEffect(() => {
+    if (!registryIdentity || !sparkId) return;
+    let stop = false;
+    fetchModels(sparkId)
+      .then((board) => {
+        if (!stop) setServing(registryProfile(board.models, registryPort));
+      })
+      .catch(() => {
+        if (!stop) setServing(null);
+      });
+    return () => { stop = true; };
+  }, [registryIdentity, sparkId, registryPort]);
 
   const remote = useMemo(() => {
     if (mode !== "remote")
@@ -270,6 +302,8 @@ export function BenchTargetFrame({
     remoteTarget: providerPick ? null : useRemote ? remote.target : null,
     engine: selectedProvider ? providerId : useRemote ? null : (llm?.backend ?? null),
     engineVersion: selectedProvider || useRemote ? null : (llm?.engineVersion ?? null),
+    profileName: registryIdentity && !useRemote ? serving?.name ?? null : null,
+    profileEngine: registryIdentity && !useRemote ? serving?.engine ?? null : null,
     posture: useRemote ? null : (llm?.posture ?? null),
     shareImage: benchShareImage,
     liveTps: useRemote ? null : measuredGenerationTps(llm),
@@ -354,7 +388,11 @@ export function BenchTargetFrame({
               ) : (
                 <Tag>{t("target.port", { port: llmPort })}</Tag>
               )}
-              {llm?.modelId ? (
+              {registryIdentity && serving ? (
+                <Tag tone="acc" title={t("target.servedModel")}>
+                  {serving.name}
+                </Tag>
+              ) : llm?.modelId ? (
                 <Tag tone="acc" title={t("target.servedModel")}>
                   {llm.modelId}
                 </Tag>
@@ -362,7 +400,11 @@ export function BenchTargetFrame({
               {llm?.contextLength ? (
                 <Tag>ctx {llm.contextLength.toLocaleString()}</Tag>
               ) : null}
-              {llm?.backend ? <Tag>{llm.backend}</Tag> : null}
+              {registryIdentity && serving ? (
+                <Tag>{serving.engine}</Tag>
+              ) : llm?.backend ? (
+                <Tag>{engineLabel(llm.backend, llm.engineVersion)}</Tag>
+              ) : null}
               {llm?.posture ? (
                 <Tag
                   tone={POSTURE_TONE[llm.posture.level]}

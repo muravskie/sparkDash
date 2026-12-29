@@ -1795,6 +1795,8 @@ export interface DecodeBenchJob {
   config: DecodeBenchConfig & { debug?: boolean };
   progress: DecodeBenchProgress;
   results: DecodeBenchLevelResult[];
+  /** Engine name and version measured at the start of the run. */
+  engine?: QualityEngineInfo | null;
   error: string | null;
   durationMs: number;
 }
@@ -1894,6 +1896,8 @@ export interface PrefillBenchJob {
   config: PrefillBenchConfig;
   progress: PrefillBenchProgress;
   results: PrefillBenchSizeResult[];
+  /** Engine name and version measured at the start of the run. */
+  engine?: QualityEngineInfo | null;
   error: string | null;
   durationMs: number;
 }

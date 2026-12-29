@@ -28,6 +28,20 @@ describe("history rows", () => {
     expect(row.model).toBe("qwen");
   });
 
+  it("decode history keeps the registry engine when the probe only named vllm", () => {
+    const job = {
+      benchId: "d5",
+      startedAt: 1,
+      status: "completed",
+      config: { concurrencies: [1], modelId: "qwen" },
+      results: [level(1, 30, 30)],
+      engine: { record: { backend: "vllm", engineVersion: null } },
+    } as unknown as DecodeBenchJob;
+    expect(decodeHistoryRow(job).detail).toContain("vLLM");
+    expect(decodeHistoryRow(job, undefined, "spark.cu v11-lossless 5776b4a").detail).toContain("spark.cu v11-lossless 5776b4a");
+    expect(decodeHistoryRow(job, undefined, "spark.cu v11-lossless 5776b4a").detail).not.toContain("vLLM");
+  });
+
   it("lists prompt types on the decode history label, including a single older promptType", () => {
     const multi = decodeHistoryRow({
       benchId: "d3",

@@ -1,6 +1,6 @@
 import type { DecodeBenchPromptType, QualityCategory } from "../../../api/types";
 import { DECODE_BENCH_TYPES } from "../../../shared/llmPrompts.js";
-import { backendLabel } from "../../../shared/llmBackends.js";
+import { backendLabel, preferRegistryEngine } from "../../../shared/llmBackends.js";
 import { QUALITY_CATEGORIES, QUALITY_DEFAULT_CATEGORIES, QUALITY_DEFAULT_LONG_ITEMS } from "../../../shared/qualityBench.js";
 
 /** Decode start-context choices. 0 starts empty. */
@@ -255,26 +255,34 @@ export function engineLabel(backend: string | null | undefined, version?: string
 }
 
 /**
- * The engine measured on the quality job wins over a label copied from whatever
- * is serving the port today. A stored version is kept when the measurement names
- * the same engine and did not record a version.
+ * A quality measurement that recorded a version replaces a label copied from
+ * whatever was serving the port. A probe that only names a backend, such as
+ * vllm on the Tandem server, does not replace the registry engine string.
  */
 export function campaignEngine(
   stored: string | null | undefined,
   record: { backend?: string | null; engineVersion?: string | null; gitCommit?: string | null } | null | undefined,
 ): string | null {
-  const measured = record ? engineLabel(record.backend, record.engineVersion || record.gitCommit) : null;
-  if (!measured) return stored ?? null;
-  if (!stored || stored === measured) return measured;
-  const name = backendLabel(record?.backend);
-  const measuredHasVersion = Boolean(record?.engineVersion?.trim() || record?.gitCommit?.trim());
-  if (!measuredHasVersion && name && (stored === name || stored.startsWith(`${name} `))) return stored;
-  return measured;
+  return preferRegistryEngine(stored, record);
 }
 
 export function campaignTitle(run: Pick<CampaignRun, "modelId" | "engine">): string {
   if (run.modelId && run.engine) return `${run.modelId} · ${run.engine}`;
   return run.modelId || run.engine || "";
+}
+
+export interface RegistryProfile {
+  name: string;
+  engine: string;
+}
+
+/** The running registry profile on this port. A stopped profile that shares the port is not serving. */
+export function registryProfile(
+  models: readonly { name?: string | null; endpoint: string | null; runtime: string; engine: string | null }[],
+  port: number,
+): RegistryProfile | null {
+  const hit = models.find((model) => model.runtime === "running" && model.name && model.engine && portOf(model.endpoint) === port);
+  return hit?.name && hit.engine ? { name: hit.name, engine: hit.engine } : null;
 }
 
 /** The running registry profile on this port. A stopped profile that shares the port is not serving. */

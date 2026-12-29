@@ -88,7 +88,7 @@ test("engineRecordFromModels reads TensorFold's build object", () => {
   assert.equal(rec.tokenizerSha256.length, 64);
   assert.equal(rec.promptBos, false);
   assert.equal(rec.promptLogprobsCap, 128);
-  assert.equal(engineRecordLine(rec), "tensorfold 1.1.9 · exl3 4-bit glm53_routed_experts_only · KV fp8 · TP 2 · spec DFlash2 · ckpt 8be9949d8f6a");
+  assert.equal(engineRecordLine(rec), "TensorFold 1.1.9 · exl3 4-bit glm53_routed_experts_only · KV fp8 · TP 2 · spec DFlash2 · ckpt 8be9949d8f6a");
 });
 
 test("engineRecordFromModels: a plain vLLM/llama.cpp entry keeps the model and context, nothing invented", () => {

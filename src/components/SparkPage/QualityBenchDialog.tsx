@@ -59,6 +59,8 @@ import {
   qualityRowUnscored,
   type QualityCompareRow,
 } from "../../shared/qualityBench.js";
+import { engineLabel, preferRegistryEngine } from "../../shared/llmBackends.js";
+import { benchEngineLabel } from "./benchEngine";
 import {
   compareQualityOverall,
   engineRecordLine,
@@ -90,6 +92,8 @@ interface QualityBenchDialogProps {
   sparkName?: string | null;
   /** Probe backend id for the share card's engine chip. */
   engine?: string | null;
+  /** Registry engine string from the Models page, when a profile is serving. */
+  profileEngine?: string | null;
   /** Probe exposure/auth posture for the share-card chip. */
   posture?: { label: string; level: "ok" | "warn" | "danger" } | null;
   /** Switch to another benchmark dialog (Decode / Prefill / Quality). Switcher hidden when omitted. */
@@ -252,7 +256,8 @@ function categoryNotes(cat: QualityCategory, s: QualityCategorySummary): string 
 function buildShareText(
   job: QualityBenchJob,
   compareJob: QualityBenchJob | null,
-  compareRows: QualityCompareRow[]
+  compareRows: QualityCompareRow[],
+  registryEngine?: string | null,
 ): string {
   const lines: string[] = [];
   const model = job.config.modelId || "unknown model";
@@ -266,7 +271,7 @@ function buildShareText(
   for (const w of job.results.warnings ?? []) {
     lines.push(`WARNING thinking off not honoured in ${QUALITY_CATEGORY_LABELS[w.category]}: ${w.reasoningRows}/${w.rows} replies carried reasoning, ${w.truncated} cut off`);
   }
-  const engineLine = engineRecordLine(job.engine?.record);
+  const engineLine = engineRecordLine(job.engine?.record, registryEngine);
   const cap = job.engine?.capabilities;
   if (engineLine || cap) {
     lines.push(
@@ -329,13 +334,13 @@ function buildShareText(
 }
 
 /** WP0: the build a run scored and what the engine was measured to do, one line with the details folded. */
-function EngineLine({ job }: { job: QualityBenchJob }) {
+function EngineLine({ job, registryEngine }: { job: QualityBenchJob; registryEngine?: string | null }) {
   const { t } = useTranslation("benchmarks");
   const eng = job.engine;
   if (!eng) return null;
   const rec = eng.record;
   const cap = eng.capabilities;
-  const line = engineRecordLine(rec);
+  const line = engineRecordLine(rec, registryEngine);
   const fidelity = cap
     ? cap.promptLogprobs
       ? t("quality.fidelityYes", { cap: cap.cap ?? "?" })
@@ -636,13 +641,13 @@ function DivergenceCard({ job, compareJob }: { job: QualityBenchJob; compareJob:
 }
 
 /** The serving configuration of a run, one fact per key, for the comparison header. */
-function servingFacts(job: QualityBenchJob): Array<[string, string]> {
+function servingFacts(job: QualityBenchJob, registryEngine?: string | null): Array<[string, string]> {
   const rec = job.engine?.record;
   const q = rec?.quantization as { quant_method?: string; bits?: number } | null | undefined;
   return [
     ["unit", job.unit?.name || job.sparkId],
     ["model", job.config.modelId || "?"],
-    ["engine", [rec?.backend, rec?.engineVersion].filter(Boolean).join(" ") || "?"],
+    ["engine", preferRegistryEngine(registryEngine, rec) || engineLabel(rec?.backend, rec?.engineVersion || rec?.gitCommit) || "?"],
     ["build", [rec?.gitCommit?.slice(0, 8), rec?.patches].filter(Boolean).join(" · ") || "—"],
     ["quantisation", q ? [q.quant_method, q.bits != null ? `${q.bits}-bit` : null].filter(Boolean).join(" ") : "—"],
     ["checkpoint", rec?.checkpointSha256 ? rec.checkpointSha256.slice(0, 12) : "—"],
@@ -661,10 +666,10 @@ const SERVING_KEYS = new Set(["unit", "engine", "build", "KV cache", "tensor par
  * dtype, tensor parallel or concurrency is named, and the comparison is labelled one of serving
  * configurations rather than of weights.
  */
-function ComparisonHeader({ job, compareJob }: { job: QualityBenchJob; compareJob: QualityBenchJob }) {
+function ComparisonHeader({ job, compareJob, registryEngine }: { job: QualityBenchJob; compareJob: QualityBenchJob; registryEngine?: string | null }) {
   const { t } = useTranslation("benchmarks");
-  const a = servingFacts(job);
-  const b = new Map(servingFacts(compareJob));
+  const a = servingFacts(job, registryEngine);
+  const b = new Map(servingFacts(compareJob, registryEngine));
   const differing = a.filter(([k, v]) => b.get(k) !== v).map(([k]) => k);
   const serving = differing.filter((k) => SERVING_KEYS.has(k));
   return (
@@ -1349,6 +1354,7 @@ export function QualityBenchDialog({
   remoteTarget = null,
   sparkName = null,
   engine = null,
+  profileEngine = null,
   posture = null,
   onSwitchBench,
 }: QualityBenchDialogProps) {
@@ -2088,7 +2094,7 @@ export function QualityBenchDialog({
 
               {job.error && <p className="bench-sheet__error">{job.error}</p>}
 
-              <EngineLine job={job} />
+              <EngineLine job={job} registryEngine={profileEngine} />
               <RunWarnings job={job} />
 
               {hasItems && (compareChoices.length > 0 || fleetChoices.length > 0) && (
@@ -2127,7 +2133,7 @@ export function QualityBenchDialog({
                     </div>
                     {cmp && !comparable.ok && <p className="bench-sheet__error">{comparable.reason}</p>}
                     {cmp && comparable.ok && <PlainVerdictCard job={job} compareJob={cmp} compareRows={compareRows} fidelity={fidelityCmp} />}
-                    {cmp && comparable.ok && <ComparisonHeader job={job} compareJob={cmp} />}
+                    {cmp && comparable.ok && <ComparisonHeader job={job} compareJob={cmp} registryEngine={profileEngine} />}
                     {cmp && comparable.ok && <QuantDashboard job={job} compareJob={cmp} compareRows={compareRows} fidelity={fidelityCmp} />}
                     {cmp && comparable.ok && compareRows.length === 0 && (
                       <p className="bench-sheet__hint">{t("quality.noSharedItems")}</p>
@@ -2160,13 +2166,13 @@ export function QualityBenchDialog({
   const copyButton =
     job && hasItems ? (
       <BenchCopyButton
-        text={buildShareText(job, activeCompare, compareRows)}
+        text={buildShareText(job, activeCompare, compareRows, profileEngine)}
         buildCard={() =>
           buildQualityShareCard(job, activeCompare, {
             llmPort: benchPort,
             modelId: job.config.modelId || modelId,
             sparkName,
-            engine,
+            engine: benchEngineLabel(job.engine, profileEngine) || profileEngine || engine,
             posture,
             remoteHost: remoteTarget?.host ?? null,
             labels: shareCardLabels,
@@ -2337,13 +2343,13 @@ export function QualityBenchDialog({
               </button>
               {hasItems && (
                 <BenchCopyButton
-                  text={buildShareText(job, activeCompare, compareRows)}
+                  text={buildShareText(job, activeCompare, compareRows, profileEngine)}
                   buildCard={() =>
                     buildQualityShareCard(job, activeCompare, {
                       llmPort: benchPort,
                       modelId: job.config.modelId || modelId,
                       sparkName,
-                      engine,
+                      engine: benchEngineLabel(job.engine, profileEngine) || profileEngine || engine,
                       posture,
                       remoteHost: remoteTarget?.host ?? null,
                       labels: shareCardLabels,

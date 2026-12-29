@@ -216,7 +216,7 @@ describe("QualityBenchDialog", () => {
     await flush();
     const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
     const text = dialog.textContent ?? "";
-    expect(text).toContain("tensorfold 1.1.9 · exl3 4-bit · KV fp8 · TP 2 · spec DFlash2 · ckpt 8be9949d8f6a");
+    expect(text).toContain("TensorFold 1.1.9 · exl3 4-bit · KV fp8 · TP 2 · spec DFlash2 · ckpt 8be9949d8f6a");
     expect(text).toContain("prompt logprobs: yes, K ≤ 128");
     expect(dialog.querySelector(".q-engine__grid")?.textContent).toContain("8be9949d8f6aef14f299194d51069efae530aafdfb5a991560bcae65d8537f7f");
     expect(text).toContain("Run-to-run noise 25.0% · batch effect 50.0%");

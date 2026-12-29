@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { benchEngineLabel } from "./benchEngine";
 import { decodeBenchSamplingLabel, decodeBenchSamplingMixed } from "./decodeSampling";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -95,6 +96,8 @@ interface BenchmarkDialogProps {
   sparkName?: string | null;
   /** Probe backend id for the share card's engine chip. */
   engine?: string | null;
+  /** Registry engine string from the Models page, when a profile is serving. */
+  profileEngine?: string | null;
   /** Probe exposure/auth posture for the share-card chip. */
   posture?: { label: string; level: "ok" | "warn" | "danger" } | null;
   /** Switch to another benchmark dialog (Decode / Prefill / Quality). Switcher hidden when omitted. */
@@ -286,6 +289,7 @@ export function BenchmarkDialog({
   shareImage = false,
   sparkName = null,
   engine = null,
+  profileEngine = null,
   posture = null,
   onSwitchBench,
   liveTps = null,
@@ -927,6 +931,7 @@ export function BenchmarkDialog({
                 <span className="bench-status-meta">
                   {typeListLabel(job)} · {job.config.maxTokens} tok ·{" "}
                   {decodeBenchSamplingLabel(job.config)}
+                  {benchEngineLabel(job.engine, profileEngine) ? ` · ${benchEngineLabel(job.engine, profileEngine)}` : ""}
                   {contextLabel(job.config.contextTokens)} ·{" "}
                   {job.config.concurrencies.join(", ")} conc
                   {job.durationMs != null ? ` · ${formatDuration(job.durationMs)}` : ""}
@@ -985,7 +990,7 @@ export function BenchmarkDialog({
             llmPort: benchPort,
             modelId: resultModelId,
             sparkName,
-            engine,
+            engine: benchEngineLabel(job.engine, profileEngine) || profileEngine || engine,
             posture,
             remoteHost: remoteTarget?.host ?? null,
             labels: shareCardLabels,
@@ -1061,7 +1066,7 @@ export function BenchmarkDialog({
               </p>
             )}
             <HistoryTable
-              rows={history.map((entry) => decodeHistoryRow(entry, historyLabels))}
+              rows={history.map((entry) => decodeHistoryRow(entry, historyLabels, profileEngine))}
               activeId={job?.benchId ?? null}
               labelHeader="Run"
               onView={handleView}
@@ -1155,7 +1160,7 @@ export function BenchmarkDialog({
                       llmPort: benchPort,
                       modelId: resultModelId,
                       sparkName,
-                      engine,
+                      engine: benchEngineLabel(job.engine, profileEngine) || profileEngine || engine,
                       posture,
                       remoteHost: remoteTarget?.host ?? null,
                       labels: shareCardLabels,

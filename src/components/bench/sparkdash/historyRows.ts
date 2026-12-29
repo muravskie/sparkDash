@@ -2,6 +2,7 @@ import type { DecodeBenchJob, PrefillBenchJob, QualityBenchJob } from "../../../
 import { decodeBenchTypeLabel, promptTypesOf } from "../../../shared/llmPrompts.js";
 import { formatContextSize } from "../../../shared/prefillBench.js";
 import { qualityProfile } from "../../../shared/qualityBench.js";
+import { benchEngineLabel } from "../../SparkPage/benchEngine";
 import { decodeBenchSamplingLabel } from "../../SparkPage/decodeSampling";
 
 /** One line of a bench page's run-history table. */
@@ -38,7 +39,7 @@ function aggregate(r: DecodeBenchJob["results"][number]): number {
 }
 
 /** Peak aggregate decode tok/s over the levels that produced tokens. */
-export function decodeHistoryRow(job: DecodeBenchJob, labels: BenchmarkHistoryLabels = DEFAULT_LABELS): HistoryRow {
+export function decodeHistoryRow(job: DecodeBenchJob, labels: BenchmarkHistoryLabels = DEFAULT_LABELS, registryEngine?: string | null): HistoryRow {
   const ok = job.results.filter((r) => r.totalDecodeTokens > 0 || r.totalCompletionTokens > 0);
   const best = ok.reduce<DecodeBenchJob["results"][number] | null>(
     (b, r) => (b == null || aggregate(r) > aggregate(b) ? r : b),
@@ -59,6 +60,7 @@ export function decodeHistoryRow(job: DecodeBenchJob, labels: BenchmarkHistoryLa
       best ? `${labels.peakAt} ×${best.concurrency}` : null,
       single ? `${single.meanDecodeTps.toFixed(1)}${labels.streamAtOne}` : null,
       decodeBenchSamplingLabel(job.config),
+      benchEngineLabel(job.engine, registryEngine),
       job.config.contextTokens ? `${formatContextSize(job.config.contextTokens)} ${labels.startContext}` : null,
     ]
       .filter(Boolean)
@@ -67,7 +69,7 @@ export function decodeHistoryRow(job: DecodeBenchJob, labels: BenchmarkHistoryLa
 }
 
 /** Fastest prefill tok/s over the context sizes that completed. */
-export function prefillHistoryRow(job: PrefillBenchJob, labels: BenchmarkHistoryLabels = DEFAULT_LABELS): HistoryRow {
+export function prefillHistoryRow(job: PrefillBenchJob, labels: BenchmarkHistoryLabels = DEFAULT_LABELS, registryEngine?: string | null): HistoryRow {
   const ok = job.results.filter((r) => r.prefillTps > 0);
   const best = ok.reduce<PrefillBenchJob["results"][number] | null>(
     (b, r) => (b == null || r.prefillTps > b.prefillTps ? r : b),
@@ -81,7 +83,7 @@ export function prefillHistoryRow(job: PrefillBenchJob, labels: BenchmarkHistory
     label: sizes.length ? sizes.map(formatContextSize).join(", ") : "—",
     model: job.config.modelId ?? job.results.find((r) => r.model)?.model ?? null,
     headline: best ? `${best.prefillTps.toFixed(1)} tok/s` : "—",
-    detail: best ? `${labels.bestAt} ${formatContextSize(best.targetTokens)}` : "",
+    detail: [best ? `${labels.bestAt} ${formatContextSize(best.targetTokens)}` : null, benchEngineLabel(job.engine, registryEngine)].filter(Boolean).join(" · "),
   };
 }
 

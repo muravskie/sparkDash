@@ -51,6 +51,15 @@ describe("replay identity", () => {
     })).toMatchObject({ modelName: "Original", engine: "tensorfold" });
   });
 
+  it("replaces a stored probe backend with the registry engine on the same target", () => {
+    expect(backfillReplayRun(run({ modelName: "NemoChonk", engine: "vllm" }), {
+      modelId: "spark:port:9",
+      modelName: "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+      engine: "spark.cu v11-lossless 5776b4a",
+      protocolEngine: "vllm",
+    })).toMatchObject({ modelName: "NemoChonk", engine: "spark.cu v11-lossless 5776b4a" });
+  });
+
   it("uses an attached filename when the typed prompt is empty", () => {
     const fileRun = run({
       user: "",

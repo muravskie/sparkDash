@@ -7,6 +7,7 @@ import {
   createCampaign,
   engineLabel,
   registryEngine,
+  registryProfile,
   dedupeCampaigns,
   formatSectionDuration,
   fullSweepConfig,
@@ -78,9 +79,14 @@ describe("campaign config", () => {
       { endpoint: "http://spark.local:8000/v1", runtime: "exited", engine: "vLLM 0.30.0" },
       { endpoint: "http://spark.local:8000/v1", runtime: "running", engine: "TensorFold zig-db28187" },
     ], 8000)).toBe("TensorFold zig-db28187");
+    expect(registryProfile([
+      { name: "qwen3.8-flash-next", endpoint: "http://spark.local:8000/v1", runtime: "exited", engine: "vLLM 0.30.0" },
+      { name: "qwen3.8-flash-next-fp4-az", endpoint: "http://spark.local:8000/v1", runtime: "running", engine: "vLLM 0.32.0" },
+    ], 8000)).toEqual({ name: "qwen3.8-flash-next-fp4-az", engine: "vLLM 0.32.0" });
     expect(campaignEngine("TensorFold zig-db28187", { backend: "vllm", engineVersion: "0.30.0" })).toBe("vLLM 0.30.0");
     expect(campaignEngine(null, { backend: "vllm", engineVersion: "0.30.0" })).toBe("vLLM 0.30.0");
     expect(campaignEngine("TensorFold zig-db28187", { backend: "tensorfold", engineVersion: null })).toBe("TensorFold zig-db28187");
+    expect(campaignEngine("spark.cu v11-lossless 5776b4a", { backend: "vllm", engineVersion: null })).toBe("spark.cu v11-lossless 5776b4a");
   });
 
   it("does not pair a full sweep with a shorter custom run", () => {

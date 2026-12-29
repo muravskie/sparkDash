@@ -1,4 +1,5 @@
 import {promptLabelFromMessage, requestForHistory} from './attachments';
+import {upgradeStoredEngine} from './conversations';
 import type {Message} from './types';
 
 export const REPLAY_HISTORY_KEY = 'llm-dashboard-replays-v1';
@@ -53,6 +54,7 @@ export interface ReplayIdentity {
   modelId: string;
   modelName?: string | null;
   engine?: string | null;
+  protocolEngine?: string | null;
 }
 
 export interface DeletedReplays {
@@ -73,7 +75,7 @@ export function backfillReplayRun(run: ReplayRun, identity: ReplayIdentity | nul
   const requestModel = optionalText(run.request?.model);
   const sameTarget = identity != null && run.modelId === identity.modelId;
   const modelName = optionalText(run.modelName) || requestModel || (sameTarget ? optionalText(identity.modelName) : undefined);
-  const engine = optionalText(run.engine) || (sameTarget ? optionalText(identity.engine) : undefined);
+  const engine = upgradeStoredEngine(run.engine, identity?.engine, identity?.protocolEngine, sameTarget);
   if (modelName === run.modelName && engine === run.engine) return run;
   return {...run, ...(modelName ? {modelName} : {}), ...(engine ? {engine} : {})};
 }

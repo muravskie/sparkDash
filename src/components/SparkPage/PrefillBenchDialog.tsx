@@ -10,6 +10,7 @@ import {
   startPrefillBench,
 } from "../../api/client";
 import type { PrefillBenchJob, LlmBenchTarget } from "../../api/types";
+import { benchEngineLabel } from "./benchEngine";
 import { useModalPresence } from "../../hooks/useModalPresence";
 import { BenchCopyButton } from "./BenchCopyButton";
 import { BenchSwitcher, type BenchKind } from "./BenchSwitcher";
@@ -49,6 +50,8 @@ interface PrefillBenchDialogProps {
   sparkName?: string | null;
   /** Probe backend id for the share card's engine chip. */
   engine?: string | null;
+  /** Registry engine string from the Models page, when a profile is serving. */
+  profileEngine?: string | null;
   /** Probe exposure/auth posture for the share-card chip. */
   posture?: { label: string; level: "ok" | "warn" | "danger" } | null;
   /** Switch to another benchmark dialog (Decode / Prefill / Quality). Switcher hidden when omitted. */
@@ -228,6 +231,7 @@ export function PrefillBenchDialog({
   shareImage = false,
   sparkName = null,
   engine = null,
+  profileEngine = null,
   posture = null,
   onSwitchBench,
 }: PrefillBenchDialogProps) {
@@ -691,6 +695,7 @@ export function PrefillBenchDialog({
                 </span>
                 <span className="bench-status-meta">
                   {job.config.contextSizes.map(formatContextSize).join(", ")}
+                  {benchEngineLabel(job.engine, profileEngine) ? ` · ${benchEngineLabel(job.engine, profileEngine)}` : ""}
                   {job.durationMs != null ? ` · ${formatDuration(job.durationMs)}` : ""}
                 </span>
               </div>
@@ -743,7 +748,7 @@ export function PrefillBenchDialog({
             llmPort: benchPort,
             modelId: resultModelId,
             sparkName,
-            engine,
+            engine: benchEngineLabel(job.engine, profileEngine) || profileEngine || engine,
             posture,
             remoteHost: remoteTarget?.host ?? null,
             labels: shareCardLabels,
@@ -813,7 +818,7 @@ export function PrefillBenchDialog({
         {history.length > 0 && (
           <PageCard title={t("dialog.history", { count: history.length })}>
             <HistoryTable
-              rows={history.map((entry) => prefillHistoryRow(entry, historyLabels))}
+              rows={history.map((entry) => prefillHistoryRow(entry, historyLabels, profileEngine))}
               activeId={job?.benchId ?? null}
               labelHeader={t("prefill.contextSizes")}
               onView={handleView}
@@ -910,7 +915,7 @@ export function PrefillBenchDialog({
                       llmPort: benchPort,
                       modelId: resultModelId,
                       sparkName,
-                      engine,
+                      engine: benchEngineLabel(job.engine, profileEngine) || profileEngine || engine,
                       posture,
                       remoteHost: remoteTarget?.host ?? null,
                       labels: shareCardLabels,
