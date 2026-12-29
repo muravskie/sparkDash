@@ -109,7 +109,7 @@
     "quantHead":"Quantisation dashboard", "quantSub":"A = this run, B = the compared run", "quantHint":"ΔNLL and perplexity from the fidelity corpus; identical replies, first divergence and loops from the divergence set; reasoning tokens and truncations over the generation categories both runs scored; per-category paired deltas with 95% intervals; decode tok/s from the last decode benchmark on the port (or the live probe) and memory from the probe at run start.",
     "quantReasoning":"Mean reasoning tokens", "quantTruncated":"Truncated replies", "quantDecode":"Decode tok/s", "quantMemory":"Memory",
     "quantPreset":"Quant check", "quantPresetTitle":"Arithmetic chain, state tracking, long-context recall, fidelity and divergence at concurrency 1: the categories that see a quantisation, without batching noise",
-    "partialRun":"Partial run — no headline overall", "partialRunHint":"Only the default and full profiles carry an overall score; this run scored {{categories}}.",
+    "partialRun":"Partial run — no headline overall", "partialRunHint":"Only the default and full profiles carry an overall score; this run scored {{categories}}.", "hardSlice":"Hard slice {{pct}}%",
     "thinkingWarning":"Thinking off was not honoured by {{model}} in {{category}}: {{reasoningRows}} of {{rows}} replies carried reasoning and {{truncated}} were cut off. This category's score reflects the budget, not the model.",
     "legendV2":"Score — items passed, with a Wilson 95% interval; the overall carries a stratified bootstrap interval. Coverage — scored ÷ total; budgeted — passed ÷ everything that ran, so a model that truncates more cannot look better. p — exact McNemar test on the items only one run got right, Holm-adjusted across categories; p ≥ 0.05 is insufficient evidence of a difference, not equivalence. Equivalent — the paired delta's interval sits inside ±2 pts. A delta inside the run's measured noise floor reads as noise whatever p says. Items with a request error or timeout, replies cut off by max_tokens before an answer, and items with a disputed reference answer are not scored and are left out of the comparison. * — budget-limited: some replies were cut off, so the score covers only the ones that finished.",
     "area": {
@@ -187,6 +187,9 @@
     "qualityLongHelp": "The default suite plus long-context recall at 16k. That overall is not paired with a default-suite run.",
     "qualityFull": "Full suite",
     "qualityFullHelp": "The same Full set as the Quality page: the generation suite, fidelity, and divergence, plus long-context recall. Temperature stays 0. The recall size is the chip below.",
+    "qualitySprint": "Sprint",
+    "qualitySprintHelp": "Tokenizer and instruction following in full, a short slice of the other generation categories, and 256k recall. The hard slice runs too and is scored beside the headline, not inside it.",
+    "qualityHardSlice": "Hard slice",
     "qualityRecorded": "Recorded suite",
     "longRecall": "Long-context recall",
     "longRecallHelp": "The saved full run recorded long recall at 16k. 32k and up are the larger sizes; the full-sweep preset uses 128k, in line with the top of the prefill sweep.",

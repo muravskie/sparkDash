@@ -109,7 +109,7 @@
     "quantHead":"量化仪表板", "quantSub":"A = 本次运行，B = 所比较的运行", "quantHint":"ΔNLL 和困惑度来自保真度语料；相同回复、首次分歧和循环来自发散度集；推理 token 和截断统计自两次运行都评分的生成类别；各类别配对差值附 95% 区间；解码 tok/s 来自该端口最近一次解码基准（或实时探测），内存来自运行开始时的探测。",
     "quantReasoning":"平均推理 token", "quantTruncated":"被截断的回复", "quantDecode":"解码 tok/s", "quantMemory":"内存",
     "quantPreset":"量化检查", "quantPresetTitle":"算术链、状态跟踪、长上下文回忆、保真度和发散度，并发 1：能看出量化影响的类别，且无批处理噪声",
-    "partialRun":"部分运行 — 无总分", "partialRunHint":"只有默认和完整配置才有总分；本次运行评分的类别：{{categories}}。",
+    "partialRun":"部分运行 — 无总分", "partialRunHint":"只有默认和完整配置才有总分；本次运行评分的类别：{{categories}}。", "hardSlice":"困难切片 {{pct}}%",
     "thinkingWarning":"{{model}} 在 {{category}} 中未遵守“关闭思考”：{{rows}} 条回复中有 {{reasoningRows}} 条包含推理，{{truncated}} 条被截断。该类别的得分反映的是预算，而非模型。",
     "legendV2":"得分 — 通过的项目，附 Wilson 95% 置信区间；总分附分层自助法区间。覆盖率 — 计分数 ÷ 总数；预算内 — 通过数 ÷ 全部已运行项目，因此截断更多的模型不会显得更好。p — 仅一方答对的项目采用精确 McNemar 检验，并按类别做 Holm 校正；p ≥ 0.05 表示证据不足以判定差异，而非等价。等价 — 配对差值的区间位于 ±2 分以内。差值处于本次运行实测噪声基线之内时，无论 p 值如何都应视为噪声。请求错误或超时的项目、在作答前被 max_tokens 截断的回复，以及参考答案存疑的项目均不计分，也不参与比较。* — 受预算限制：部分回复被截断，得分仅覆盖完整作答的项目。",
     "area": {
@@ -187,6 +187,9 @@
     "qualityLongHelp": "默认套件再加上 16k 的长上下文回忆。这个总分不与默认套件的运行配对。",
     "qualityFull": "完整套件",
     "qualityFullHelp": "与质量页的“完整”相同：生成套件、保真度、发散，再加上长上下文回忆。温度固定为 0。回忆长度用下面的按钮选择。",
+    "qualitySprint": "短程",
+    "qualitySprintHelp": "分词器和指令遵循完整保留，其余生成类别只取一小段，外加 256k 回忆。困难切片也会跑，分数记在摘要旁边，不计入摘要。",
+    "qualityHardSlice": "困难切片",
     "qualityRecorded": "已记录的套件",
     "longRecall": "长上下文回忆",
     "longRecallHelp": "已保存的完整运行记录的长上下文回忆是 16k。32k 及以上是更大的长度；完整扫描预设使用 128k，与预填充扫描的上限一致。",

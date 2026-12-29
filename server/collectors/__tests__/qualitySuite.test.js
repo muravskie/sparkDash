@@ -27,9 +27,11 @@ import {
   scoreItem,
   scoreLong,
   scoreQa,
+  scoreWithHardSlice,
   summarize,
   visibleAnswer,
 } from "../qualitySuite.js";
+import { SPRINT_CATEGORIES, SPRINT_HARD_IDS, SPRINT_HEADLINE_IDS } from "../../../src/shared/qualitySprint.js";
 import { QualityBenchManager, normalizeQualityOptions, requestBody } from "../QualityBench.js";
 import { compareQualityRuns, mcnemarExactP, qualityRowUnscored } from "../../../src/shared/qualityBench.js";
 
@@ -506,6 +508,41 @@ test("normalizeQualityOptions clamps and defaults", () => {
   assert.equal(d.reasoningEffort, "");
   assert.equal(normalizeQualityOptions({ reasoningEffort: "low" }).reasoningEffort, "low");
   assert.equal(normalizeQualityOptions({ reasoningEffort: "turbo" }).reasoningEffort, "");
+  assert.equal(d.suite, "");
+  assert.deepEqual(d.hardSliceIds, []);
+  const sprint = normalizeQualityOptions({ suite: "sprint", categories: ["qa"] });
+  assert.deepEqual(sprint.categories, SPRINT_CATEGORIES);
+  assert.deepEqual(sprint.longSizes, [262144]);
+  assert.equal(sprint.hardSliceIds.length, SPRINT_HARD_IDS.length);
+  const items = generateSuite({ categories: SPRINT_CATEGORIES, longSizes: [262144], longItems: 3 });
+  const ids = new Set(items.map((item) => item.id));
+  for (const id of [...SPRINT_HEADLINE_IDS, ...SPRINT_HARD_IDS]) assert.ok(ids.has(id), id);
+  assert.equal(SPRINT_HEADLINE_IDS.filter((id) => SPRINT_HARD_IDS.includes(id)).length, 0);
+  const mixed = [
+    { id: "qa-1", category: "qa", ok: true },
+    { id: "math-hard", category: "math500", ok: false },
+    { id: "math-easy", category: "math500", ok: true },
+  ];
+  const scored = scoreWithHardSlice(mixed, ["math-hard"]);
+  assert.equal(scored.categories.qa.pct, 100);
+  assert.equal(scored.categories.math500.pct, 100);
+  assert.equal(scored.categories.math500.passed, 1);
+  assert.equal(scored.hardSlicePct, 0);
+  assert.equal(scoreWithHardSlice(mixed, []).hardSlicePct, null);
+});
+
+test("quality requests send reasoning effort only while thinking is on", () => {
+  const item = { maxTokens: 32, thinking: true, category: "mmlupro" };
+  const low = requestBody("m", item, "q", "low");
+  assert.equal(low.temperature, 0);
+  assert.equal(low.top_p, 1);
+  assert.equal(low.chat_template_kwargs.reasoning_effort, "low");
+  assert.equal(low.chat_template_kwargs.enable_thinking, true);
+  const quiet = requestBody("m", { ...item, thinking: false }, "q", "low");
+  assert.equal(quiet.chat_template_kwargs.reasoning_effort, undefined);
+  assert.equal(quiet.chat_template_kwargs.enable_thinking, false);
+  const untouched = requestBody("m", item, "q", "");
+  assert.equal(untouched.chat_template_kwargs.reasoning_effort, undefined);
 });
 
 function tmpManager() {
@@ -979,13 +1016,6 @@ test("scoring v5: MATH reads \\(…\\) wrappers, matrix row breaks, and tuple co
   assert.equal(scoreMath({ expected: "\\frac{3}{4}" }, "Answer: \\(\\frac{3}{5}\\)").ok, false);
 });
 
-test("scoring v6: Reasoning reads a unit on either number of the answer line", () => {
-  assert.ok(SCORING_VERSION >= 6);
-  assert.deepEqual(parseReasonAnswer("Answer: 109 dollars, 31 dollars"), { first: 109, second: 31 });
-  assert.equal(scoreItem({ category: "reason", expected: { first: 109, second: 31 } }, "Answer: 109 dollars, 31 dollars").ok, true);
-  assert.equal(parseReasonAnswer("Answer: 36 or 37, 24"), null);
-});
-
 test("scoring v7: MATH accepts equivalent dialect without becoming an algebra grader", () => {
   assert.ok(SCORING_VERSION >= 7);
   assert.equal(scoreMath({ expected: "11\\sqrt2" }, "Answer: 11\\sqrt{2}").ok, true);
@@ -1014,17 +1044,9 @@ test("scoring v7: MATH accepts equivalent dialect without becoming an algebra gr
   assert.equal(parseSingleAnswer("Answer: 540 (3*3*60)"), 540);
 });
 
-
-test("quality requests send reasoning effort only while thinking is on", () => {
-  const item = { maxTokens: 32, thinking: true, category: "mmlupro" };
-  const low = requestBody("m", item, "q", "low");
-  assert.equal(low.temperature, 0);
-  assert.equal(low.top_p, 1);
-  assert.equal(low.chat_template_kwargs.reasoning_effort, "low");
-  assert.equal(low.chat_template_kwargs.enable_thinking, true);
-  const quiet = requestBody("m", { ...item, thinking: false }, "q", "low");
-  assert.equal(quiet.chat_template_kwargs.reasoning_effort, undefined);
-  assert.equal(quiet.chat_template_kwargs.enable_thinking, false);
-  const untouched = requestBody("m", item, "q", "");
-  assert.equal(untouched.chat_template_kwargs.reasoning_effort, undefined);
+test("scoring v6: Reasoning reads a unit on either number of the answer line", () => {
+  assert.ok(SCORING_VERSION >= 6);
+  assert.deepEqual(parseReasonAnswer("Answer: 109 dollars, 31 dollars"), { first: 109, second: 31 });
+  assert.equal(scoreItem({ category: "reason", expected: { first: 109, second: 31 } }, "Answer: 109 dollars, 31 dollars").ok, true);
+  assert.equal(parseReasonAnswer("Answer: 36 or 37, 24"), null);
 });

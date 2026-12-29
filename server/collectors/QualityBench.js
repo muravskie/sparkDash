@@ -30,7 +30,7 @@ import {
   longSizeLabel,
   longSizesForContext,
   scoreItem,
-  summarize,
+  scoreWithHardSlice,
   visibleAnswer,
 } from "./qualitySuite.js";
 import {
@@ -49,6 +49,7 @@ import { benchBaseUrl } from "../../src/shared/llmTarget.js";
 import { adoptBenchTarget, benchHeaders } from "./benchTransport.js";
 import { noiseSummary, planPasses, probeEngine, thinkingWarnings } from "./qualityEngine.js";
 import { qualityFamilyKey, qualityIntervals, qualityProfile } from "../../src/shared/qualityBench.js";
+import { SPRINT_CATEGORIES, SPRINT_HARD_IDS, SPRINT_HEADLINE_IDS } from "../../src/shared/qualitySprint.js";
 import { runDivergenceItem } from "./qualityDivergence.js";
 import {
   compareFidelity,
@@ -120,7 +121,22 @@ export function normalizeQualityOptions(raw = {}) {
   // Noise floor: every category runs again at the same settings, and twice more at concurrency 1
   // when the run is batched, so run-to-run and batch noise are measured beside the score.
   const noiseFloor = r.noiseFloor === true || r.noiseFloor === "true" || r.noiseFloor === 1;
-  return { categories, longSizes, longItems, concurrency, label, reasoningEffort, noiseFloor };
+  const suite = r.suite === "sprint" ? "sprint" : "";
+  if (suite === "sprint") {
+    categories.splice(0, categories.length, ...SPRINT_CATEGORIES);
+    if (!longSizes.length) longSizes = [262144];
+  }
+  return {
+    categories,
+    longSizes,
+    longItems,
+    concurrency,
+    label,
+    reasoningEffort,
+    noiseFloor,
+    suite,
+    hardSliceIds: suite === "sprint" ? [...SPRINT_HARD_IDS] : [],
+  };
 }
 
 /**
@@ -825,7 +841,7 @@ export class QualityBenchManager {
         suiteVersion: SUITE_VERSION,
         scoringVersion: SCORING_VERSION,
         // WP1: only a named profile carries a headline overall; a custom category set is a partial run.
-        profile: qualityProfile(settings.categories),
+        profile: settings.suite === "sprint" ? "sprint" : qualityProfile(settings.categories),
         ...settings,
         ...(rawProvider
           ? { provider: String(rawProvider).trim() }
@@ -1055,9 +1071,10 @@ export class QualityBenchManager {
 
   /** Refresh the category summary only (cheap; per item). */
   _updateSummary(job) {
-    const { categories, overallPct } = summarize(job.results.items);
-    job.results.categories = categories;
-    job.results.overallPct = job.config.profile === "custom" ? null : overallPct;
+    const scored = scoreWithHardSlice(job.results.items, job.config.hardSliceIds);
+    job.results.categories = scored.categories;
+    job.results.overallPct = job.config.profile === "custom" ? null : scored.overallPct;
+    job.results.hardSlicePct = scored.hardSlicePct;
     // Early warning while the run is still going, so a model that ignores "thinking off" is
     // noticed after ten rows rather than after a wasted hour.
     job.results.warnings = thinkingWarnings(job.results.items);
@@ -1068,15 +1085,18 @@ export class QualityBenchManager {
     const order = new Map((job._suiteOrder || []).map((id, i) => [id, i]));
     const bySuite = (a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0);
     job.results.items.sort(bySuite);
-    const { categories, overallPct } = summarize(job.results.items);
-    job.results.categories = categories;
-    job.results.overallPct = job.config.profile === "custom" ? null : overallPct;
+    const scored = scoreWithHardSlice(job.results.items, job.config.hardSliceIds);
+    job.results.categories = scored.categories;
+    job.results.overallPct = job.config.profile === "custom" ? null : scored.overallPct;
+    job.results.hardSlicePct = scored.hardSlicePct;
     job.results.warnings = thinkingWarnings(job.results.items, { final: true });
     // WP1 intervals: the overall's stratified bootstrap and the prompt-clustered long-recall interval.
-    const intervals = qualityIntervals(job.results.items);
+    const intervals = qualityIntervals(scored.headlineRows);
     job.results.overallCi = job.results.overallPct != null ? intervals.overallCi : null;
-    if (intervals.keysCi && categories.long) categories.long.keysCi = intervals.keysCi;
-    for (const [category, ci] of Object.entries(intervals.gradeCi)) if (categories[category]) categories[category].gradeCi = ci;
+    if (intervals.keysCi && job.results.categories.long) job.results.categories.long.keysCi = intervals.keysCi;
+    for (const [category, ci] of Object.entries(intervals.gradeCi)) {
+      if (job.results.categories[category]) job.results.categories[category].gradeCi = ci;
+    }
     if (Array.isArray(job.results.passes) && job.results.passes.length) {
       for (const p of job.results.passes) p.items.sort(bySuite);
       job.results.noise = noiseSummary(job.results.items, job.results.passes, job.config.concurrency);
@@ -1158,6 +1178,10 @@ export class QualityBenchManager {
         longSizes,
         longItems: job.config.longItems,
       }).map((item) => fitLongItemToContext(item, job.config.contextLength));
+      if (job.config.suite === "sprint") {
+        const allow = new Set([...SPRINT_HEADLINE_IDS, ...(job.config.hardSliceIds || [])]);
+        items = items.filter((item) => allow.has(item.id));
+      }
       // WP2 fidelity: only where the probe measured prompt logprobs; "unsupported" is reported on
       // the run, never run into eight errors.
       const fidelityItems = items.filter((it) => it.category === "fidelity");
@@ -1257,7 +1281,6 @@ export class QualityBenchManager {
                   item,
                   abortSignal: signal,
                   apiKey: job._apiKey,
-                  reasoningEffort: job.config.reasoningEffort,
                 });
               } else {
                 row = await runQualityItem({

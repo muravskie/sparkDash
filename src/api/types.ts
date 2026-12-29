@@ -2025,7 +2025,10 @@ export interface QualityBenchConfig {
   noiseFloor?: boolean;
   reasoningEffort?: "" | "low" | "medium" | "high" | "xhigh";
   /** WP1: "default" | "full" carry a headline overall; "custom" is a partial run. Absent on old runs. */
-  profile?: "default" | "full" | "fidelity" | "custom";
+  profile?: "default" | "full" | "fidelity" | "sprint" | "custom";
+  /** "sprint" runs the campaign's short item set and keeps the hard slice out of the headline. */
+  suite?: "" | "sprint";
+  hardSliceIds?: string[];
   host?: string;
   tls?: boolean;
 }
@@ -2186,6 +2189,7 @@ export interface QualityBenchResults {
   categories: Partial<Record<QualityCategory, QualityCategorySummary>>;
   /** Mean of the category percentages; null for a custom (partial) profile since WP1. */
   overallPct: number | null;
+  hardSlicePct?: number | null;
   /** WP1: stratified bootstrap 95 % interval of the overall. */
   overallCi?: [number, number] | null;
   /** WP1: run hygiene warnings, e.g. a thinking-off category whose replies carried reasoning. */
@@ -2338,6 +2342,8 @@ export interface StartQualityBenchRequest {
   label?: string;
   noiseFloor?: boolean;
   reasoningEffort?: "low" | "medium" | "high" | "xhigh";
+  /** "sprint" selects the campaign short set and scores its hard slice separately. */
+  suite?: "sprint";
   modelId?: string | null;
   host?: string;
   tls?: boolean;

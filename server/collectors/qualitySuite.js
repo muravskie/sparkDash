@@ -1842,3 +1842,16 @@ export function summarize(rows) {
   return { categories, overallPct };
 }
 
+/**
+ * Headline categories from every row except the hard slice. The slice gets its own
+ * unweighted mean so it can sit beside the headline without moving it.
+ * @param {Array<{ id: string, category: string }>} rows
+ * @param {string[] | null | undefined} hardIds
+ */
+export function scoreWithHardSlice(rows, hardIds) {
+  const hard = new Set(Array.isArray(hardIds) ? hardIds : []);
+  const headlineRows = hard.size ? rows.filter((row) => !hard.has(row.id)) : rows;
+  const sliceRows = hard.size ? rows.filter((row) => hard.has(row.id)) : [];
+  const scored = summarize(headlineRows);
+  return { ...scored, headlineRows, hardSlicePct: summarize(sliceRows).overallPct };
+}

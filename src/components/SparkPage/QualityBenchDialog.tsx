@@ -196,7 +196,7 @@ function categoryCi(s: QualityCategorySummary): [number, number] | null {
 }
 
 /** "default" | "full" | "custom": runs saved before profiles existed are classified by their categories. */
-function jobProfile(job: QualityBenchJob): "default" | "full" | "fidelity" | "custom" {
+function jobProfile(job: QualityBenchJob): "default" | "full" | "fidelity" | "sprint" | "custom" {
   return job.config.profile ?? qualityProfile(job.config.categories);
 }
 
@@ -272,6 +272,7 @@ function buildShareText(
       ? `Partial run (${Object.keys(job.results.categories ?? {}).map((c) => QUALITY_CATEGORY_LABELS[c as QualityCategory]).join(", ")}) — no headline overall`
       : `Overall ${pct(overall.pct)}${overall.ci ? ` (95% CI ${formatCi(overall.ci)})` : ""} (mean of category %, ${jobProfile(job)} profile)`
   );
+  if (job.results.hardSlicePct != null) lines.push(`Hard slice ${pct(job.results.hardSlicePct)} (not in the overall)`);
   for (const w of job.results.warnings ?? []) {
     lines.push(`WARNING thinking off not honoured in ${QUALITY_CATEGORY_LABELS[w.category]}: ${w.reasoningRows}/${w.rows} replies carried reasoning, ${w.truncated} cut off`);
   }
@@ -981,6 +982,9 @@ function ScoreCard({
           <Ring value={overall ?? 0} size={132} strokeWidth={11} labelSize={30} color={TIER_COLOR[qTier(overall)]} label={overall == null ? "—" : <>{overall.toFixed(1)}<span className="q-ring-pct">%</span></>} className="q-score__ring" />
         )}
         {headline.ci && <span className="q-ci q-score__ci">{t("quality.ci")} {formatCi(headline.ci)}</span>}
+        {job.results.hardSlicePct != null && (
+          <span className="q-score__hint">{t("quality.hardSlice", { pct: job.results.hardSlicePct.toFixed(1) })}</span>
+        )}
         {partial && (
           <span className="q-score__hint q-score__partial" title={t("quality.partialRunHint", { categories: Object.keys(job.results.categories ?? {}).map((c) => QUALITY_CATEGORY_LABELS[c as QualityCategory]).join(", ") })}>
             {t("quality.partialRun")}
