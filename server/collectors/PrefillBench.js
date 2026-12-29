@@ -28,7 +28,8 @@ import {
   parseContextSize,
 } from "../../src/shared/prefillBench.js";
 import { formatLlmBaseUrl } from "../../src/shared/llmTarget.js";
-import { prefillFitsContext } from "../../src/shared/contextFit.js";
+import { probeEngine } from "./qualityEngine.js";
+import { prefillAimTokens, prefillFitsContext } from "../../src/shared/contextFit.js";
 
 export { formatContextSize, buildPrefillPrompt, timeoutMsForSize };
 
@@ -129,6 +130,30 @@ export function normalizeContextSizes(raw, maxTokens = PREFILL_MAX_CONTEXT_SIZE)
   return out;
 }
 
+/**
+ * The server rejected the prompt because prompt + max_tokens ran past the window.
+ * Returns a shorter aim, or null when the error is something else or the aim
+ * cannot shrink further.
+ * @param {number} aimTokens tokens the rejected prompt was built for
+ * @param {string | null | undefined} error
+ */
+export function aimBelowContextError(aimTokens, error) {
+  const match = /prompt \((\d+) tokens\) \+ max tokens \((\d+)\) exceeds the context \((\d+)\)/.exec(
+    String(error || "")
+  );
+  if (!match) return null;
+  const prompt = Number(match[1]);
+  const maxTokens = Number(match[2]);
+  const context = Number(match[3]);
+  if (![prompt, maxTokens, context].every((n) => Number.isInteger(n) && n > 0)) return null;
+  const overflow = prompt + maxTokens - context;
+  if (overflow <= 0) return null;
+  // The filler estimate runs a little over the aim (chat template, header).
+  // Drop the overflow plus a pad so the retry clears the window.
+  const next = Math.round(Number(aimTokens) || 0) - overflow - 64;
+  return next >= 8 && next < aimTokens ? next : null;
+}
+
 function prefillRequestBody(modelId, prompt) {
   const body = {
     model: modelId || undefined,
@@ -148,6 +173,7 @@ function prefillRequestBody(modelId, prompt) {
  *   baseUrl: string,
  *   modelId: string | null,
  *   targetTokens: number,
+ *   contextLength?: number | null,
  *   abortSignal: AbortSignal,
  *   apiKey?: string | null,
  * }} opts
@@ -156,12 +182,53 @@ async function runPrefillSize({
   baseUrl,
   modelId,
   targetTokens,
+  contextLength = null,
+  abortSignal,
+  apiKey = null,
+}) {
+  const aim = prefillAimTokens(targetTokens, contextLength);
+  const first = await runPrefillOnce({
+    baseUrl,
+    modelId,
+    targetTokens,
+    aimTokens: aim,
+    abortSignal,
+    apiKey,
+  });
+  if (!first.error || abortSignal?.aborted) return noteShortened(first, targetTokens, aim);
+  const retryAim = aimBelowContextError(aim, first.error);
+  if (retryAim == null) return first;
+  const second = await runPrefillOnce({
+    baseUrl,
+    modelId,
+    targetTokens,
+    aimTokens: retryAim,
+    abortSignal,
+    apiKey,
+  });
+  return second.error ? second : noteShortened(second, targetTokens, retryAim);
+}
+
+function noteShortened(row, targetTokens, aimTokens) {
+  if (row.error || aimTokens >= targetTokens) return row;
+  const counted = row.promptTokens > 0 ? row.promptTokens : aimTokens;
+  return {
+    ...row,
+    notice: `Prompt shortened to ${counted.toLocaleString()} tokens so it fits the context window`,
+  };
+}
+
+async function runPrefillOnce({
+  baseUrl,
+  modelId,
+  targetTokens,
+  aimTokens,
   abortSignal,
   apiKey = null,
 }) {
   const url = `${baseUrl}/v1/chat/completions`;
   const salt = randomUUID();
-  const prompt = buildPrefillPrompt(targetTokens, salt);
+  const prompt = buildPrefillPrompt(aimTokens, salt);
   const promptChars = prompt.length;
   const timeoutMs = timeoutMsForSize(targetTokens);
 
@@ -326,7 +393,7 @@ export async function runPrefillMeasured(opts, overheadMs, onSample, sampleFn = 
   const pick = good[(good.length - 1) >> 1];
   const { sample } = pick;
   /** @type {string | null} */
-  let notice = null;
+  let notice = sample.notice || null;
   if (firstFail) {
     notice = `${good.length} of ${repeats} samples succeeded (${firstFail.error}); later repeats were skipped`;
   } else if (good.length < repeats && opts.abortSignal?.aborted) {
@@ -363,6 +430,7 @@ function publicJob(job) {
     config: { ...job.config },
     progress: { ...job.progress },
     results: job.results,
+    engine: job.engine ?? null,
     error: job.error,
     durationMs:
       job.completedAt != null
@@ -725,6 +793,8 @@ export class PrefillBenchManager {
     let host = lanIp;
     let port = job.config.port;
     let tls = Boolean(job.config.tls);
+    /** @type {{ baseUrl?: string } | null} */
+    let resolved = null;
     try {
       if (typeof job._resolveTarget === "function") {
         job.progress.message = "Connecting to LLM…";
@@ -736,6 +806,7 @@ export class PrefillBenchManager {
           },
           signal: job._abort.signal,
         });
+        resolved = target;
         host = target?.host || host;
         port = Number.isInteger(target?.port) ? target.port : port;
         if (target?.tls != null) tls = Boolean(target.tls);
@@ -745,6 +816,27 @@ export class PrefillBenchManager {
         }
       }
       const baseUrl = formatLlmBaseUrl({ host, port, tls });
+      if (!job._abort.signal.aborted) {
+        job.progress.message = "Probing engine…";
+        this._checkpointActive();
+        try {
+          job.engine = await probeEngine(baseUrl, {
+            modelId: job.config.modelId,
+            apiKey: job._apiKey,
+            signal: job._abort.signal,
+            logprobs: false,
+          });
+        } catch (err) {
+          job.engine = { record: null, capabilities: null, error: err?.message || String(err), probedAt: Date.now() };
+        }
+        if (!job.config.modelId && job.engine?.record?.modelId) job.config.modelId = job.engine.record.modelId;
+        const engineCtx = Number(job.engine?.record?.contextLength);
+        if (Number.isFinite(engineCtx) && engineCtx > 0) {
+          const rounded = Math.round(engineCtx);
+          job.config.contextLength =
+            job.config.contextLength != null ? Math.min(job.config.contextLength, rounded) : rounded;
+        }
+      }
       let overheadMs = 0;
       if (!job._abort.signal.aborted) {
         if (!String(job.progress.message || "").startsWith("Warming up")) {
@@ -820,6 +912,7 @@ export class PrefillBenchManager {
             baseUrl,
             modelId: job.config.modelId,
             targetTokens: size,
+            contextLength: job.config.contextLength,
             abortSignal: job._abort.signal,
             apiKey: job._apiKey,
           },

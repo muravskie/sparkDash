@@ -15,7 +15,7 @@ import { QUALITY_CATEGORIES, qualityRowUnscored, wilsonInterval } from "../../sr
 import { divergenceRates } from "../../src/shared/qualityDivergence.js";
 // Circular on purpose: the divergence prompts reuse this module's generators, called lazily.
 import { divergenceItems } from "./qualityDivergence.js";
-import { qualityLongFitsContext } from "../../src/shared/contextFit.js";
+import { qualityLongAimTokens, qualityLongFitsContext } from "../../src/shared/contextFit.js";
 
 /**
  * Item generation (prompts, ids, seeds). Bump when the item set changes.
@@ -909,7 +909,8 @@ export function longItem(size, index) {
  */
 export function buildLongPrompt(item) {
   const rng = mulberry32((item.seed ^ 0x9e3779b9) >>> 0);
-  const fillerWords = Math.max(240, Math.round(item.size * LONG_WORDS_PER_TOKEN) - 300);
+  const promptSize = Number(item.promptSize) > 0 ? Number(item.promptSize) : item.size;
+  const fillerWords = Math.max(240, Math.round(promptSize * LONG_WORDS_PER_TOKEN) - 300);
   const nSentences = Math.ceil(fillerWords / 12);
   /** @type {Map<number, string[]>} after sentence index → inserted sentences */
   const inserts = new Map();
@@ -957,11 +958,16 @@ export function longSizesForContext(sizes, contextLength) {
   if (!Number.isFinite(ctx) || ctx <= 0) return { run: [...sizes], skipped: [] };
   const run = [];
   const skipped = [];
-  // Sizes are nominal (0.72 words/token). Real prompts run ~1.0x (o200k) to ~1.2x (cl100k/Llama-3)
-  // of that, more on small-vocab tokenizers, so keep 20% headroom or the request is a 400.
-  // Same rule as the dialog (src/shared/contextFit.js): 20% headroom + the reply budget.
+  // Exact-window nominal sizes are allowed; generated prompts are shortened below.
   for (const s of sizes) (qualityLongFitsContext(s, ctx) ? run : skipped).push(s);
   return { run, skipped };
+}
+
+/** Leave reply room while preserving the nominal size used by ids, scoring and reports. */
+export function fitLongItemToContext(item, contextLength) {
+  if (item?.category !== "long") return item;
+  const promptSize = qualityLongAimTokens(item.size, contextLength);
+  return promptSize < item.size ? { ...item, promptSize } : item;
 }
 
 // ─── Suite assembly ──────────────────────────────────────

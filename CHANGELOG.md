@@ -17,6 +17,7 @@ Format: version sections are listed newest first.
 - **Playground Prompt runs show an attached filename as the user prompt.** A file-only send such as `2D_Genetic_algorithm.md` already titles the conversation picker; the Prompt runs table now uses that same title, including older rows whose typed prompt was empty.
 
 ### Fixed
+- **Prefill and Quality long-context runs can use the advertised window.** A 256k size on a 256k model is shortened by the reply reserve instead of being skipped, and a context-overflow error retries with a smaller prompt.
 - **Playground large-output requests read Tandem tokenize budgets.** When `/tokenize` has no window, the relay asks `/v1/tokenize` and the model card.
 - **The LLM probe recognizes BARE and Basalt.** BARE is read from its Prometheus counters and build version. Basalt is read from `/health` and its JSON `/metrics`. A model card that names `bare` replaces the unnamed-vLLM fallback.
 - **Playground and the Decode, Prefill, and Quality panels show the registry engine.** The Models page already named the serving profile's engine, such as `spark.cu v11-lossless 5776b4a`. Those other panels labelled the same port `vllm`, because the probe treats an unnamed OpenAI server as vLLM. They now use the Models-page profile name and engine. Playground still sends requests with the probe backend, so vLLM thinking-budget and presence-penalty fields stay available.

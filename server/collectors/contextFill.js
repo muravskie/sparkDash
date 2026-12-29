@@ -4,6 +4,7 @@
  */
 
 import { estimateTokenCount } from "./LlmStreaming.js";
+import { prefillAimTokens } from "../../src/shared/contextFit.js";
 
 /**
  * Common short English words, each one BPE token with a leading space in the
@@ -31,9 +32,10 @@ export function fillerText(count) {
  * Salt at the start so a previous size is not a prefix-cache hit.
  * @param {number} targetTokens
  * @param {string} salt
+ * @param {number | null} [contextLength] when known, the prompt stops short of this window
  */
-export function buildPrefillPrompt(targetTokens, salt) {
-  const n = Math.max(8, Math.round(Number(targetTokens) || 0));
+export function buildPrefillPrompt(targetTokens, salt, contextLength = null) {
+  const n = prefillAimTokens(targetTokens, contextLength);
   const header = `[prefill-bench ${salt}]\nIgnore the filler below. Reply with the single word OK.\n`;
   const footer = "\nReply OK.";
   const reserved = estimateTokenCount(header + footer);

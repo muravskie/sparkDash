@@ -8,4 +8,6 @@ export function sizeFitsContext(
   headroom?: number
 ): boolean;
 export function qualityLongFitsContext(size: number, contextLength: number | null | undefined): boolean;
+export function qualityLongAimTokens(targetTokens: number, contextLength: number | null | undefined): number;
 export function prefillFitsContext(size: number, contextLength: number | null | undefined): boolean;
+export function prefillAimTokens(targetTokens: number, contextLength: number | null | undefined): number;

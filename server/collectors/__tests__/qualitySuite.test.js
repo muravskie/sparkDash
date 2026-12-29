@@ -14,6 +14,7 @@ import {
   scoreMath,
   SCORING_VERSION,
   buildLongPrompt,
+  fitLongItemToContext,
   followRuleName,
   generateSuite,
   normalizeAnswerRemainder,
@@ -364,9 +365,19 @@ test("long: prompt contains facts + corrections in order; scoring counts stale",
 });
 
 test("long sizes above the known context are skipped", () => {
-  assert.deepEqual(longSizesForContext([8192, 32768, 131072], 32768), { run: [8192], skipped: [32768, 131072] });
+  assert.deepEqual(longSizesForContext([8192, 32768, 131072], 32768), { run: [8192, 32768], skipped: [131072] });
   assert.deepEqual(longSizesForContext([8192, 32768], 40960), { run: [8192, 32768], skipped: [] });
+  assert.deepEqual(longSizesForContext([262144], 262144), { run: [262144], skipped: [] });
   assert.deepEqual(longSizesForContext([262144], null), { run: [262144], skipped: [] });
+});
+
+test("an exact-window long item keeps its nominal identity but builds a shorter prompt", () => {
+  const item = longItem(262144, 1);
+  const fitted = fitLongItemToContext(item, 262144);
+  assert.equal(fitted.size, 262144);
+  assert.equal(fitted.promptSize, 262144 - 512);
+  assert.equal(fitted.id, item.id);
+  assert.ok(buildLongPrompt(fitted).length < buildLongPrompt(item).length);
 });
 
 test("summarize: per-category %, overall = mean of category %, long keys + stale", () => {

@@ -10,6 +10,7 @@ import {
   ALLOWED_CONTEXT_SIZES,
   DEFAULT_CONTEXT_SIZES,
   PrefillBenchManager,
+  aimBelowContextError,
   buildPrefillPrompt,
   formatContextSize,
   medianOf,
@@ -23,6 +24,7 @@ import {
   parseContextSize,
   prefillCeilingFor,
 } from "../../../src/shared/prefillBench.js";
+import { prefillAimTokens, prefillFitsContext } from "../../../src/shared/contextFit.js";
 
 test("allowed sizes include 300k and power-of-two steps", () => {
   assert.ok(ALLOWED_CONTEXT_SIZES.includes(300000));
@@ -80,6 +82,23 @@ test("normalizeContextSizes sorts, uniques, and accepts custom integers", () => 
   ]);
   assert.deepEqual(normalizeContextSizes("nope"), []);
   assert.deepEqual(normalizeContextSizes([]), []);
+});
+
+test("a 256k prefill on a 256k window is shortened instead of rejected", () => {
+  assert.equal(prefillFitsContext(262144, 262144), true);
+  assert.equal(prefillFitsContext(300000, 262144), false);
+  assert.equal(prefillFitsContext(256, 128), false);
+  assert.equal(prefillAimTokens(4096, 262144), 4096);
+  assert.equal(prefillAimTokens(262144, 262144), 262144 - 128);
+  assert.equal(prefillAimTokens(262144, null), 262144);
+  const full = buildPrefillPrompt(262144, "salt");
+  const fitted = buildPrefillPrompt(262144, "salt", 262144);
+  assert.ok(fitted.length < full.length);
+  const rejected =
+    'HTTP 400: {"error":{"type":"invalid_request_error","message":"request exceeds the context window: prompt (262197 tokens) + max tokens (8) exceeds the context (262144); requests are never truncated."}}';
+  // 262197 + 8 - 262144 = 61 over, plus a 64-token pad.
+  assert.equal(aimBelowContextError(262144, rejected), 262144 - 61 - 64);
+  assert.equal(aimBelowContextError(4096, "HTTP 500"), null);
 });
 
 test("buildPrefillPrompt puts salt first so sizes do not share a prefix", () => {
@@ -199,6 +218,13 @@ test("runPrefillMeasured reports the median-rate sample's own values and the sum
   assert.equal(row.ttftMs, 1000);
   assert.equal(row.durationMs, 3300);
   assert.equal(row.notice, undefined);
+});
+
+test("runPrefillMeasured keeps a shortened-prompt notice", async () => {
+  const row = await runPrefillMeasured({ targetTokens: 262144 }, 0, null, async () =>
+    sample({ notice: "Prompt shortened to 262016 tokens so it fits the context window" })
+  );
+  assert.match(row.notice, /262016/);
 });
 
 test("runPrefillMeasured marks a partially failed size and keeps the reason", async () => {

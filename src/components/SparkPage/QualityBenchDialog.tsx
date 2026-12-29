@@ -1601,7 +1601,8 @@ export function QualityBenchDialog({
   );
   const comparable = useMemo(() => checkQualityComparable(job, activeCompare), [job, activeCompare]);
 
-  // Same rule as the server (src/shared/contextFit.js): 1.2x headroom plus the reply budget.
+  // Same rule as the server: an exact-window preset is allowed and its generated prompt
+  // is shortened slightly to reserve the reply budget.
   const sizeFits = (n: number) => qualityLongFitsContext(n, contextLength);
   const toggleCategory = (c: QualityCategory) => {
     if (isRunning || starting) return;

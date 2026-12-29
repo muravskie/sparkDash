@@ -19,12 +19,13 @@ import { fetch as undiciFetch } from "undici";
 import { atomicWrite } from "../util/atomicWrite.js";
 import { LLM_STREAM_AGENT, applyThinkingFlags, round2, runStreamingRequest } from "./LlmStreaming.js";
 import { decodeBenchManager } from "./DecodeBench.js";
-import { prefillBenchManager, timeoutMsForSize } from "./PrefillBench.js";
+import { aimBelowContextError, prefillBenchManager, timeoutMsForSize } from "./PrefillBench.js";
 import {
   REQUEST_SEED,
   SCORING_VERSION,
   SUITE_VERSION,
   buildLongPrompt,
+  fitLongItemToContext,
   generateSuite,
   longSizeLabel,
   longSizesForContext,
@@ -187,7 +188,7 @@ function requestBody(modelId, item, prompt) {
  * @returns {Promise<object>} item row
  */
 export async function runQualityItem({ baseUrl, modelId, item, abortSignal, apiKey = null }) {
-  const prompt = item.category === "long" ? buildLongPrompt(item) : item.prompt;
+  let prompt = item.category === "long" ? buildLongPrompt(item) : item.prompt;
   const timeoutMs = timeoutMsForItem(item);
   const ctrl = new AbortController();
   const onParentAbort = () => ctrl.abort();
@@ -202,12 +203,25 @@ export async function runQualityItem({ baseUrl, modelId, item, abortSignal, apiK
   }, timeoutMs);
   const t0 = performance.now();
   try {
-    const result = await runStreamingRequest(
+    let result = await runStreamingRequest(
       `${baseUrl}/v1/chat/completions`,
       requestBody(modelId, item, prompt),
       ctrl.signal,
       { collectContent: true, debug: true, retryOnThinking400: true, thinking: item.thinking, apiKey }
     );
+    if (item.category === "long" && result.error && !ctrl.signal.aborted) {
+      const currentAim = Number(item.promptSize) > 0 ? Number(item.promptSize) : item.size;
+      const retryAim = aimBelowContextError(currentAim, result.error);
+      if (retryAim != null) {
+        prompt = buildLongPrompt({ ...item, promptSize: retryAim });
+        result = await runStreamingRequest(
+          `${baseUrl}/v1/chat/completions`,
+          requestBody(modelId, item, prompt),
+          ctrl.signal,
+          { collectContent: true, debug: true, retryOnThinking400: true, thinking: item.thinking, apiKey }
+        );
+      }
+    }
     const answer = String(result.answer || "");
     const reasoning = String(result.reasoning || "");
     const reasoningTokens = result.usage?.reasoningTokens;
@@ -1129,7 +1143,7 @@ export class QualityBenchManager {
         categories: job.config.categories,
         longSizes,
         longItems: job.config.longItems,
-      });
+      }).map((item) => fitLongItemToContext(item, job.config.contextLength));
       // WP2 fidelity: only where the probe measured prompt logprobs; "unsupported" is reported on
       // the run, never run into eight errors.
       const fidelityItems = items.filter((it) => it.category === "fidelity");
