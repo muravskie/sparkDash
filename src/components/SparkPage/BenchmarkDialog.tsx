@@ -47,8 +47,8 @@ import {
   streamsDidNotOverlap,
   sumTps,
 } from "./decodeRates";
-import { ThroughputCompare } from "./ThroughputCompare";
-import { checkDecodeComparable, compareDecodeRuns } from "./throughputCompare";
+import { RateDelta, ResultBars, ThroughputCompare } from "./ThroughputCompare";
+import { checkDecodeComparable, compareDecodeRuns, type ThroughputCompareRow } from "./throughputCompare";
 
 const CONCURRENCY_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32] as const;
 const DEFAULT_SELECTED = [1, 2];
@@ -186,50 +186,74 @@ function buildShareText(job: DecodeBenchJob, modelId: string | null): string {
   return [head, "", ...lines].join("\n");
 }
 
-function ResultRow({ r, max }: { r: DecodeBenchJob["results"][number]; max: number }) {
+function ResultRow({
+  r,
+  max,
+  other,
+  otherStream,
+  level,
+  absent,
+}: {
+  r: DecodeBenchJob["results"][number] | null;
+  max: number;
+  /** Compared-run aggregate. Undefined means this row is not in a comparison. */
+  other?: number | null;
+  otherStream?: number | null;
+  level?: string;
+  /** This run never executed the level, so it shows 0 and an empty bar. */
+  absent?: boolean;
+}) {
   const { t } = useTranslation("benchmarks");
-  const agg = aggregateTps(r);
-  const pct = max > 0 && agg > 0 ? Math.max(2, Math.round((agg / max) * 100)) : 0;
-  const overlap = overlapRatio(r);
-  const note = streamsDidNotOverlap(r) ? "Streams did not overlap." : null;
-  const tip = [r.error, streamWindowTitle(r)].filter(Boolean).join("\n");
+  const agg = r ? aggregateTps(r) : absent ? 0 : null;
+  const stream = r ? streamTps(r) : absent ? 0 : null;
+  const sum = r ? sumTps(r) : absent ? 0 : null;
+  const overlap = r ? overlapRatio(r) : null;
+  const note = r && streamsDidNotOverlap(r) ? "Streams did not overlap." : null;
+  const tip = r ? [r.error, streamWindowTitle(r)].filter(Boolean).join("\n") : "";
+  const rate = (n: number | null) => (n == null ? "—" : n.toFixed(1));
   return (
     <article className="bench-result-row" title={tip || undefined}>
       <div className="bench-result-row__load">
-        <span className="bench-result-row__badge">×{r.concurrency}</span>
+        <span className="bench-result-row__badge">{r ? `×${r.concurrency}` : level || "×"}</span>
         <div className="bench-result-row__facts">
-          {r.contextTokens ? (
+          {r ? (
             <>
-              <span className={r.warning ? "text-warning" : undefined}>
-                {t("decode.contextAbbr")} <strong>{formatContextSize(r.contextTokens)}</strong>
-              </span>
-              <span className="bench-result-row__sep" aria-hidden>
-                ·
-              </span>
-            </>
-          ) : null}
-          <span>
-            {t("prefill.ttft")} <strong>{formatTtft(r.meanTtftMs)}</strong>
-          </span>
-          <span className="bench-result-row__sep" aria-hidden>
-            ·
-          </span>
-          <span className={r.streamsFailed ? "text-warning" : undefined}>
-            <strong>
-              {r.streamsOk}/{r.streamsOk + r.streamsFailed}
-            </strong>{" "}
-            {t("decode.streams")}
-          </span>
-          {overlap != null ? (
-            <>
-              <span className="bench-result-row__sep" aria-hidden>
-                ·
-              </span>
+              {r.contextTokens ? (
+                <>
+                  <span className={r.warning ? "text-warning" : undefined}>
+                    {t("decode.contextAbbr")} <strong>{formatContextSize(r.contextTokens)}</strong>
+                  </span>
+                  <span className="bench-result-row__sep" aria-hidden>
+                    ·
+                  </span>
+                </>
+              ) : null}
               <span>
-                overlap <strong>{overlap.toFixed(2)}</strong>
+                {t("prefill.ttft")} <strong>{formatTtft(r.meanTtftMs)}</strong>
               </span>
+              <span className="bench-result-row__sep" aria-hidden>
+                ·
+              </span>
+              <span className={r.streamsFailed ? "text-warning" : undefined}>
+                <strong>
+                  {r.streamsOk}/{r.streamsOk + r.streamsFailed}
+                </strong>{" "}
+                {t("decode.streams")}
+              </span>
+              {overlap != null ? (
+                <>
+                  <span className="bench-result-row__sep" aria-hidden>
+                    ·
+                  </span>
+                  <span>
+                    overlap <strong>{overlap.toFixed(2)}</strong>
+                  </span>
+                </>
+              ) : null}
             </>
-          ) : null}
+          ) : (
+            <span>{absent ? "0" : "—"}</span>
+          )}
         </div>
       </div>
 
@@ -237,21 +261,23 @@ function ResultRow({ r, max }: { r: DecodeBenchJob["results"][number]; max: numb
         <div className="bench-result-row__metric">
           <span className="bench-result-row__label">{t("dialog.stream")}</span>
           <span className="bench-result-row__value">
-            {streamTps(r).toFixed(1)}
+            <RateDelta mine={stream} other={otherStream} />
+            {rate(stream)}
             <span className="bench-result-row__unit">tok/s</span>
           </span>
         </div>
         <div className="bench-result-row__metric">
           <span className="bench-result-row__label">Sum</span>
           <span className="bench-result-row__value">
-            {sumTps(r).toFixed(1)}
+            {rate(sum)}
             <span className="bench-result-row__unit">tok/s</span>
           </span>
         </div>
         <div className="bench-result-row__metric">
           <span className="bench-result-row__label">Aggregate</span>
           <span className="bench-result-row__value bench-result-row__value--accent">
-            {agg.toFixed(1)}
+            <RateDelta mine={agg} other={other} />
+            {rate(agg)}
             <span className="bench-result-row__unit">tok/s</span>
           </span>
         </div>
@@ -259,25 +285,58 @@ function ResultRow({ r, max }: { r: DecodeBenchJob["results"][number]; max: numb
 
       {note ? <p className="bench-result-row__note">{note}</p> : null}
 
-      <div className="bench-result-row__bar" aria-hidden>
-        <i style={{ width: `${pct}%` }} />
-      </div>
-      {r.warning && <p className="bench-sheet__hint text-warning">{r.warning}</p>}
+      <ResultBars mine={agg} other={other} max={max} />
+      {r?.warning && <p className="bench-sheet__hint text-warning">{r.warning}</p>}
     </article>
   );
 }
 
-function ResultGroups({ job, max }: { job: DecodeBenchJob; max: number }) {
+function decodeResultFor(job: DecodeBenchJob, key: string): DecodeBenchJob["results"][number] | null {
+  const split = key.indexOf(":");
+  const type = split >= 0 ? key.slice(0, split) : key;
+  const concurrency = Number(split >= 0 ? key.slice(split + 1) : "");
+  const fallback = promptTypesOf(job.config)[0] ?? "default";
+  return (
+    job.results.find((r) => (r.promptType ?? fallback) === type && r.concurrency === concurrency) ?? null
+  );
+}
+
+function ResultGroups({ job, max, compare }: { job: DecodeBenchJob; max: number; compare?: ThroughputCompareRow[] | null }) {
+  if (!compare?.length) {
+    return (
+      <>
+        {groupDecodeResults(job).map((g) => (
+          <div key={g.label ?? g.type ?? "levels"}>
+            {g.label ? <div className="bench-results__caption">{g.label}</div> : null}
+            {g.rows.map((r) => (
+              <ResultRow key={`${r.promptType ?? g.type ?? "t"}-${r.concurrency}`} r={r} max={max} />
+            ))}
+          </div>
+        ))}
+      </>
+    );
+  }
+  let lastGroup: string | null = null;
   return (
     <>
-      {groupDecodeResults(job).map((g) => (
-        <div key={g.label ?? g.type ?? "levels"}>
-          {g.label ? <div className="bench-results__caption">{g.label}</div> : null}
-          {g.rows.map((r) => (
-            <ResultRow key={`${r.promptType ?? g.type ?? "t"}-${r.concurrency}`} r={r} max={max} />
-          ))}
-        </div>
-      ))}
+      {compare.map((row) => {
+        const showGroup = Boolean(row.group) && row.group !== lastGroup;
+        lastGroup = row.group;
+        const found = decodeResultFor(job, row.key);
+        return (
+          <div key={row.key}>
+            {showGroup ? <div className="bench-results__caption">{row.group}</div> : null}
+            <ResultRow
+              r={found}
+              absent={!found && row.primaryA === 0}
+              level={row.level}
+              max={max}
+              other={row.primaryB}
+              otherStream={row.secondaryB}
+            />
+          </div>
+        );
+      })}
     </>
   );
 }
@@ -675,7 +734,7 @@ export function BenchmarkDialog({
   const compareCheck = compareId
     ? compareJob && job
       ? checkDecodeComparable(job, compareJob)
-      : { ok: false, reason: "That run is no longer in history." }
+      : { ok: false, reason: "That run is no longer in history.", notes: [] }
     : null;
   const compareRows = compareJob && job && compareCheck?.ok ? compareDecodeRuns(job, compareJob) : [];
   const showConfig = (isPage || !job || job.status === "running") && !loadingLast;
@@ -716,7 +775,7 @@ export function BenchmarkDialog({
                     {promptTypes.length === 1
                       ? DECODE_BENCH_TYPE_META.find((meta) => meta.id === promptTypes[0])?.hint
                       : "Selected types run in order, then each concurrency level."}
-                    {` · temp ${temperatureDraft || "?"}, thinking ${thinking ? "on" : "off"}`}
+                    {` · temp ${temperatureDraft || "?"}, thinking ${thinking ? "on" : "off"}, effort ${thinking ? (reasoningEffort || "default") : "0"}`}
                   </p>
                 </div>
                 <div className="bench-type-grid" role="group" aria-label={t("decode.typeAria")}>
@@ -959,7 +1018,7 @@ export function BenchmarkDialog({
               {job.results.length > 0 && (
                 <div className="bench-results">
                   <div className="bench-results__caption">{t("dialog.completedLevels")}</div>
-                  <ResultGroups job={job} max={maxAgg} />
+                  <ResultGroups job={job} max={compareRows.length ? Math.max(maxAgg, ...compareRows.flatMap((r) => [r.primaryA ?? 0, r.primaryB ?? 0])) : maxAgg} compare={compareRows} />
                 </div>
               )}
             </section>
@@ -992,6 +1051,7 @@ export function BenchmarkDialog({
               {compareCheck ? (
                 <ThroughputCompare
                   reason={compareCheck.ok ? null : compareCheck.reason}
+                  notes={compareCheck.notes}
                   rows={compareRows}
                   primaryLabel="Aggregate"
                   secondaryLabel="Stream"
@@ -1011,7 +1071,7 @@ export function BenchmarkDialog({
                       <span>{t("dialog.aggregate")}</span>
                     </span>
                   </div>
-                  <ResultGroups job={job} max={maxAgg} />
+                  <ResultGroups job={job} max={compareRows.length ? Math.max(maxAgg, ...compareRows.flatMap((r) => [r.primaryA ?? 0, r.primaryB ?? 0])) : maxAgg} compare={compareRows} />
                 </div>
               )}
 

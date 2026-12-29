@@ -33,6 +33,9 @@ Format: version sections are listed newest first.
 - **DecodeBench thinking-mode context prefill budgets 8 tokens.** A reasoning engine whose first token is a stripped `<think>` control token no longer fails the fill with "no first token". Failed prefill streams keep their debug traces when `debug` is on.
 - **Tool Eval Bench reads the installed commit from PEP 610 `direct_url.json`.** A v3.2.0 git install whose `--version` has no `+g<sha>` can still be compared with the pinned v3.2.0 commit.
 
+### Changed
+- **Decode and Prefill comparisons stay on the result rows.** A second bar shows the other run, and a red asterisk names temperature, thinking, or effort differences instead of refusing the pair.
+
 ## [2.91.0] — 2026-11-22
 
 ### Changed

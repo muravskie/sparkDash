@@ -68,16 +68,28 @@ describe("throughput compare", () => {
     expect(compareDecodeRuns(a, b)).toHaveLength(2);
   });
 
-  it("refuses a mismatched decode pair and does not invent a score", () => {
+  it("refuses a different model and still scores a run that skipped a prompt type", () => {
     const model = checkDecodeComparable(decode(), decode({ config: { modelId: "other" } } as Partial<DecodeBenchJob>));
     expect(model.ok).toBe(false);
     expect(model.reason).toMatch(/Different models/);
     expect(compareDecodeRuns(decode(), decode({ config: { modelId: "other" } } as Partial<DecodeBenchJob>))).toEqual([]);
 
     const types = checkDecodeComparable(decode(), decode({ promptTypes: ["prose", "code"] }));
-    expect(types.ok).toBe(false);
-    expect(types.reason).toMatch(/Different prompt types/);
-    expect(compareDecodeRuns(decode(), decode({ promptTypes: ["prose"] }))).toEqual([]);
+    expect(types.ok).toBe(true);
+    const rows = compareDecodeRuns(decode(), decode({ promptTypes: ["prose"] }));
+    expect(rows.find((r) => r.key === "prose:1")).toMatchObject({ primaryA: 0, primaryB: 30 });
+    expect(rows.find((r) => r.key === "structured:1")).toMatchObject({ primaryA: 30, primaryB: 0 });
+  });
+
+  it("compares different temperature and effort and names the difference", () => {
+    const cool = decode();
+    cool.config = { ...cool.config, temperature: 0, thinking: false };
+    const hot = decode();
+    hot.config = { ...hot.config, temperature: 0.7, thinking: true, reasoningEffort: "low" };
+    const check = checkDecodeComparable(cool, hot);
+    expect(check.ok).toBe(true);
+    expect(check.notes).toEqual(["temperature 0 vs 0.7", "thinking off vs on", "reasoning effort 0 vs low"]);
+    expect(compareDecodeRuns(cool, hot).length).toBeGreaterThan(0);
   });
 
   it("leaves a missing concurrency blank", () => {
@@ -103,9 +115,12 @@ describe("throughput compare", () => {
     expect(rows[0].secondaryA).toBeNull();
 
     const mismatch = checkPrefillComparable(a, prefill([4096], [1]));
-    expect(mismatch.ok).toBe(false);
-    expect(mismatch.reason).toMatch(/Different context sizes/);
-    expect(comparePrefillRuns(a, prefill([4096, 16384], [1, 1]))).toEqual([]);
+    expect(mismatch.ok).toBe(true);
+    expect(comparePrefillRuns(a, prefill([4096, 16384], [1, 1])).map((r) => [r.level, r.primaryA, r.primaryB])).toEqual([
+      ["4k", 800, 1],
+      ["8k", 1000, 0],
+      ["16k", 0, 1],
+    ]);
   });
 
   it("does not turn a failed prefill size into a zero score", () => {

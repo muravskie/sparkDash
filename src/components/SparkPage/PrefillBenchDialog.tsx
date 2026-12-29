@@ -29,7 +29,7 @@ import { prefillFitsContext } from "../../shared/contextFit.js";
 import { HistoryTable, PageCard, PageEmpty, PageLayout, ShowArchivedCheck } from "../bench/sparkdash/pageParts";
 import { useBenchArchive, visibleArchived } from "../bench/sparkdash/benchArchive";
 import { prefillHistoryRow } from "../bench/sparkdash/historyRows";
-import { ThroughputCompare } from "./ThroughputCompare";
+import { RateDelta, ResultBars, ThroughputCompare } from "./ThroughputCompare";
 import { checkPrefillComparable, comparePrefillRuns } from "./throughputCompare";
 import { formatDuration } from "../../shared/formatDuration";
 import { formatLlmBaseUrl } from "../../shared/llmTarget.js";
@@ -159,13 +159,39 @@ function prefillTitle(r: PrefillRow): string | undefined {
   return parts.join(" · ");
 }
 
-function ResultRow({ r, max }: { r: PrefillRow; max: number }) {
+function absentPrefillRow(targetTokens: number): PrefillRow {
+  return {
+    targetTokens,
+    promptTokens: 0,
+    promptChars: 0,
+    prefillTps: 0,
+    ttftMs: 0,
+    ttftContentMs: null,
+    completionTokens: 0,
+    durationMs: 0,
+    model: null,
+    error: null,
+  };
+}
+
+function ResultRow({
+  r,
+  max,
+  other,
+  absent,
+}: {
+  r: PrefillRow;
+  max: number;
+  /** Compared-run rate. Undefined means this row is not in a comparison. */
+  other?: number | null;
+  /** This run never executed the size, so it shows 0 and an empty bar. */
+  absent?: boolean;
+}) {
   const { t } = useTranslation("benchmarks");
-  const failed = rowFailed(r);
-  const partial = rowPartial(r);
+  const failed = !absent && rowFailed(r);
+  const partial = !absent && rowPartial(r);
   const reason = r.error || t("prefill.noRate");
-  // A failed row has no bar at all (a 2% sliver reads as "very slow", not "failed").
-  const pct = !failed && max > 0 ? Math.max(2, Math.round((r.prefillTps / max) * 100)) : 0;
+  const mine = absent ? 0 : failed ? null : r.prefillTps;
   return (
     <article className={`bench-result-row${failed ? " is-failed" : ""}`} title={failed ? reason : prefillTitle(r)}>
       <div className="bench-result-row__load">
@@ -191,7 +217,8 @@ function ResultRow({ r, max }: { r: PrefillRow; max: number }) {
             <span className="bench-result-row__value">{t("prefill.failed")}</span>
           ) : (
             <span className="bench-result-row__value bench-result-row__value--accent">
-              {r.prefillTps.toFixed(1)}
+              <RateDelta mine={mine} other={other} />
+              {(mine ?? 0).toFixed(1)}
               <span className="bench-result-row__unit">tok/s</span>
             </span>
           )}
@@ -203,9 +230,12 @@ function ResultRow({ r, max }: { r: PrefillRow; max: number }) {
       </div>
 
       {failed ? (
-        <p className="bench-result-row__note is-error" role="note">
-          {reason}
-        </p>
+        <>
+          <p className="bench-result-row__note is-error" role="note">
+            {reason}
+          </p>
+          {other !== undefined ? <ResultBars mine={null} other={other} max={max} /> : null}
+        </>
       ) : (
         <>
           {(partial || r.lowConfidence) && (
@@ -215,9 +245,7 @@ function ResultRow({ r, max }: { r: PrefillRow; max: number }) {
               {r.lowConfidence ? "Low confidence: request overhead was over 30% of the TTFT" : null}
             </p>
           )}
-          <div className="bench-result-row__bar" aria-hidden>
-            <i style={{ width: `${pct}%` }} />
-          </div>
+          <ResultBars mine={mine} other={other} max={max} />
         </>
       )}
     </article>
@@ -462,11 +490,11 @@ export function PrefillBenchDialog({
 
   const handleStart = async () => {
     if (startLockRef.current) return;
+    const sizes = selected.filter(sizeFits);
     if (providerBlocked) {
       setError(providerCredential === false ? "This provider has no API key on the server" : "Choose a model");
       return;
     }
-    const sizes = selected.filter(sizeFits);
     if (sizes.length === 0) {
       setError(t("prefill.errorSelectFittingSize"));
       return;
@@ -558,7 +586,7 @@ export function PrefillBenchDialog({
   const compareCheck = compareId
     ? compareJob && job
       ? checkPrefillComparable(job, compareJob)
-      : { ok: false, reason: "That run is no longer in history." }
+      : { ok: false, reason: "That run is no longer in history.", notes: [] }
     : null;
   const compareRows = compareJob && job && compareCheck?.ok ? comparePrefillRuns(job, compareJob) : [];
   const ctxHint =
@@ -721,6 +749,7 @@ export function PrefillBenchDialog({
               {compareCheck ? (
                 <ThroughputCompare
                   reason={compareCheck.ok ? null : compareCheck.reason}
+                  notes={compareCheck.notes}
                   rows={compareRows}
                   primaryLabel="Prefill"
                   secondaryLabel={null}
@@ -730,7 +759,7 @@ export function PrefillBenchDialog({
                 />
               ) : null}
 
-              {job.results.length > 0 && (
+              {(job.results.length > 0 || compareRows.length > 0) && (
                 <div className="bench-results bench-results--table">
                   <div className="bench-results__head" aria-hidden="true">
                     <span>{t("prefill.context")}</span>
@@ -739,9 +768,22 @@ export function PrefillBenchDialog({
                       <span>{t("prefill.ttft")}</span>
                     </span>
                   </div>
-                  {job.results.map((r) => (
-                    <ResultRow key={r.targetTokens} r={r} max={maxPrefill} />
-                  ))}
+                  {compareRows.length
+                    ? compareRows.map((row) => {
+                        const found = job.results.find((r) => r.targetTokens === Number(row.key));
+                        const shown = found ?? absentPrefillRow(Number(row.key));
+                        const scale = Math.max(maxPrefill, ...compareRows.flatMap((item) => [item.primaryA ?? 0, item.primaryB ?? 0]));
+                        return (
+                          <ResultRow
+                            key={row.key}
+                            r={shown}
+                            absent={!found && row.primaryA === 0}
+                            other={row.primaryB}
+                            max={scale}
+                          />
+                        );
+                      })
+                    : job.results.map((r) => <ResultRow key={r.targetTokens} r={r} max={maxPrefill} />)}
                 </div>
               )}
 
@@ -838,6 +880,7 @@ export function PrefillBenchDialog({
           >
             <HistoryTable
               rows={history.map((entry) => prefillHistoryRow(entry, historyLabels, profileEngine))}
+
               activeId={job?.benchId ?? null}
               labelHeader={t("prefill.contextSizes")}
               onView={handleView}
