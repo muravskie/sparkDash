@@ -32,6 +32,7 @@ Format: version sections are listed newest first.
 - **MATH-500 scoring now treats equivalent dialect as the same answer (scoring v7).** `11\sqrt{2}` matches `11\sqrt2`, `\frac{9a+11}{20}` matches `\frac{11+9a}{20}`, `\{3,5,7\}` matches `3, 5, 7`, and a correct `(a+5)(b+2)` is no longer eaten as trailing working. Mixed `\frac` forms, `\$`, thin spaces, `°`, sets, swapped sum terms and a written-out `\pm` pair are read the same way. Factored forms such as `11(1+\sqrt{5})` still need expansion, which this checker does not do.
 - **DecodeBench thinking-mode context prefill budgets 8 tokens.** A reasoning engine whose first token is a stripped `<think>` control token no longer fails the fill with "no first token". Failed prefill streams keep their debug traces when `debug` is on.
 - **Tool Eval Bench reads the installed commit from PEP 610 `direct_url.json`.** A v3.2.0 git install whose `--version` has no `+g<sha>` can still be compared with the pinned v3.2.0 commit.
+- **Tool Eval names the probed engine on the run and the share card.** When the result has a backend but no version, the server probes the served port and the card chip uses that engine name.
 
 ### Changed
 - **Decode and Prefill comparisons stay on the result rows.** A second bar shows the other run, and a red asterisk names temperature, thinking, or effort differences instead of refusing the pair.

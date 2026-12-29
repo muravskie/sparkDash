@@ -1667,6 +1667,7 @@ export interface DecodeBenchConfig {
   topK?: number;
   /** Thinking on (default). Older runs have none: they ran with it off. */
   thinking?: boolean;
+  /** Sent only while thinking is on. Empty is the model default; thinking off stores "" and means effort 0. */
   reasoningEffort?: "" | "low" | "medium" | "high" | "xhigh";
   /** Prompt tokens each stream carries before it decodes (deep-context start). Absent: empty context. */
   contextTokens?: number;
@@ -1836,6 +1837,7 @@ export interface StartDecodeBenchRequest {
   temperature?: number;
   /** Default true. */
   thinking?: boolean;
+  /** Empty, or low / medium / high / xhigh. Ignored while thinking is off. */
   reasoningEffort?: "" | "low" | "medium" | "high" | "xhigh";
   /** Prefill every stream with this many prompt tokens before the decode wave. 0 or omitted: start empty. */
   contextTokens?: number;
@@ -2021,9 +2023,10 @@ export interface QualityBenchConfig {
   concurrency: number;
   /** Free-text run label, e.g. "fp4 KV". */
   label: string;
+  /** Quality thinking items. Absent or empty leaves the server default. */
+  reasoningEffort?: "" | "low" | "medium" | "high" | "xhigh";
   /** WP0: the run repeats every category (and runs it serially when batched) to measure noise. */
   noiseFloor?: boolean;
-  reasoningEffort?: "" | "low" | "medium" | "high" | "xhigh";
   /** WP1: "default" | "full" carry a headline overall; "custom" is a partial run. Absent on old runs. */
   profile?: "default" | "full" | "fidelity" | "sprint" | "custom";
   /** "sprint" runs the campaign's short item set and keeps the hard slice out of the headline. */
@@ -2189,6 +2192,7 @@ export interface QualityBenchResults {
   categories: Partial<Record<QualityCategory, QualityCategorySummary>>;
   /** Mean of the category percentages; null for a custom (partial) profile since WP1. */
   overallPct: number | null;
+  /** Unweighted category mean of the hard slice. Null when the run has no slice. */
   hardSlicePct?: number | null;
   /** WP1: stratified bootstrap 95 % interval of the overall. */
   overallCi?: [number, number] | null;
@@ -2340,8 +2344,9 @@ export interface StartQualityBenchRequest {
   longItems?: number;
   concurrency?: number;
   label?: string;
-  noiseFloor?: boolean;
+  /** low | medium | high | xhigh. Omitted means the model default. */
   reasoningEffort?: "low" | "medium" | "high" | "xhigh";
+  noiseFloor?: boolean;
   /** "sprint" selects the campaign short set and scores its hard slice separately. */
   suite?: "sprint";
   modelId?: string | null;

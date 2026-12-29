@@ -630,7 +630,8 @@ export function buildToolEvalShareCard(
   }));
   const summary = labels.scenarioSummary(total.toLocaleString("en-US"), ms != null && ms >= 0 ? formatDuration(ms) : "");
   const chips: ShareCardChip[] = [];
-  if (data.backend) chips.push({ label: backendLabel(data.backend) || data.backend, tone: "accent" });
+  const engineChip = data.engine || (data.backend ? backendLabel(data.backend) || data.backend : "");
+  if (engineChip) chips.push({ label: engineChip, tone: "accent" });
   if (data.safety.length) {
     chips.push({ label: labels.safetyChip(data.safety.length), tone: "warn" });
   }
@@ -641,7 +642,7 @@ export function buildToolEvalShareCard(
       stars: Math.max(0, Math.min(5, ratingStars)),
       tone: data.safety.length ? "warn" : toolEvalTone(data.score, labels.presentation),
       modelName,
-      subline: [data.backend ? backendLabel(data.backend) || data.backend : "", data.version ? `tool-eval-bench ${data.version}` : ""]
+      subline: [engineChip, data.version ? `tool-eval-bench ${data.version}` : ""]
         .filter(Boolean)
         .join(" · "),
       stats: [stat(labels.deployability, data.deployability), stat(labels.responsiveness, data.responsiveness)],

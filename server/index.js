@@ -59,6 +59,7 @@ import {
 import { showcaseManager } from "./collectors/ShowcaseManager.js";
 import { InferenceActivityStore } from "./collectors/InferenceActivity.js";
 import { llmProbeHost } from "./collectors/llmHost.js";
+import { probeEngine } from "./collectors/qualityEngine.js";
 import { onceClose, openSshLlmTunnel, resolveLlmHttpTarget } from "./collectors/llmTunnel.js";
 import { formatLlmBaseUrl, parseLlmTargetInput } from "../src/shared/llmTarget.js";
 import { llmDaily } from "./collectors/LlmDaily.js";
@@ -467,6 +468,17 @@ const toolEvalStore = new ToolEvalStore({
 const toolEvalManager = new ToolEvalManager({
   store: toolEvalStore,
   onEvent: (event) => recordEvent(event),
+  describeEngine: async (spark, run) => {
+    const port = Number(run?.port);
+    if (!Number.isInteger(port) || port < 1) return null;
+    try {
+      const baseUrl = formatLlmBaseUrl({ host: llmProbeHost(spark), port, tls: false });
+      const probed = await probeEngine(baseUrl, { modelId: run?.model || null, logprobs: false });
+      return probed?.record ?? null;
+    } catch {
+      return null;
+    }
+  },
 });
 const allowToolEval = createRateLimiter(30, 60_000);
 
