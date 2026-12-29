@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { formatLlmBaseUrl, parseLlmTargetInput } from "../../../src/shared/llmTarget.js";
+import { benchBaseUrl, formatLlmBaseUrl, parseLlmTargetInput } from "../../../src/shared/llmTarget.js";
 
 test("parseLlmTargetInput: Tailscale HTTPS URL", () => {
   const t = parseLlmTargetInput(
@@ -32,6 +32,17 @@ test("parseLlmTargetInput: host:port without scheme", () => {
 
 test("parseLlmTargetInput: empty host throws", () => {
   assert.throws(() => parseLlmTargetInput("  "), /Enter a host/);
+});
+
+test("benchBaseUrl keeps a provider path", () => {
+  assert.equal(
+    benchBaseUrl({ baseUrl: "https://openrouter.ai/api/" }, { host: "127.0.0.1", port: 8000 }),
+    "https://openrouter.ai/api"
+  );
+  assert.equal(
+    benchBaseUrl(null, { host: "127.0.0.1", port: 8000, tls: false }),
+    "http://127.0.0.1:8000"
+  );
 });
 
 test("formatLlmBaseUrl omits default ports", () => {

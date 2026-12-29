@@ -5,7 +5,7 @@ import { BenchTargetFrame } from "./BenchTargetFrame";
 /** Decode benchmark as a page: generation tok/s at rising concurrency. */
 export function DecodeBenchPage({ spark, benchShareImage = false }: { spark: SparkSnapshot | null; benchShareImage?: boolean }) {
   return (
-    <BenchTargetFrame spark={spark} benchShareImage={benchShareImage}>
+    <BenchTargetFrame spark={spark} benchShareImage={benchShareImage} remoteForm="provider">
       {(t) => <BenchmarkDialog variant="page" {...t} />}
     </BenchTargetFrame>
   );

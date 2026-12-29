@@ -1,3 +1,8 @@
+export function benchBaseUrl(
+  target: { baseUrl?: string } | null | undefined,
+  fallback: { host: string; port: number; tls?: boolean }
+): string;
+
 export function formatLlmBaseUrl(target: {
   host: string;
   port: number;

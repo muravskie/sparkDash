@@ -123,6 +123,8 @@ export interface BenchTargetProps {
   providerModel: ProviderCatalogModel | null;
   /** False when the server has no key for that provider. */
   providerCredential: boolean | null;
+  /** Playground provider id when Remote is the hosted picker. Null on a Spark or a typed host. */
+  provider: string | null;
 }
 
 const POSTURE_TONE = { ok: "good", warn: "warn", danger: "bad" } as const;
@@ -297,7 +299,7 @@ export function BenchTargetFrame({
     sparkId: spark.id,
     sparkName: spark.name,
     llmPort,
-    modelId: selectedProvider ? selectedProvider.name : useRemote ? null : (llm?.modelId ?? null),
+    modelId: selectedProvider ? selectedProvider.id : useRemote ? null : (llm?.modelId ?? null),
     contextLength: useRemote ? null : (llm?.contextLength ?? null),
     remoteTarget: providerPick ? null : useRemote ? remote.target : null,
     engine: selectedProvider ? providerId : useRemote ? null : (llm?.backend ?? null),
@@ -308,7 +310,8 @@ export function BenchTargetFrame({
     shareImage: benchShareImage,
     liveTps: useRemote ? null : measuredGenerationTps(llm),
     providerModel: selectedProvider,
-    providerCredential: selectedProvider ? credential : null,
+    providerCredential: providerPick ? credential : null,
+    provider: providerPick ? providerId : null,
   };
 
   let notice: ReactNode = null;

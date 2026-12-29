@@ -84,6 +84,7 @@ import { discoverModelCandidates } from "./models/discovery.js";
 import { ToolEvalStore } from "./tooleval/ToolEvalStore.js";
 import { ToolEvalManager } from "./tooleval/ToolEvalManager.js";
 import { registerToolEvalRoutes } from "./tooleval/routes.js";
+import { resolveBenchProvider } from "./playground/benchProvider.js";
 import { registerPlaygroundRoutes } from "./playground/relay.js";
 import { registerPublicHtmlPreview } from "./playground/htmlPreview.js";
 import { createControllerClient } from "./models/client.js";
@@ -175,7 +176,41 @@ function resolveLlmApiKey(spark, port) {
  * @param {number[]} configuredPorts
  * @param {object} body
  */
+function listedBenchPort(configuredPorts, body) {
+  const requested = body?.port != null ? Number(body.port) : configuredPorts[0];
+  if (configuredPorts.includes(requested)) return requested;
+  if (configuredPorts.length) return configuredPorts[0];
+  return Number.isInteger(requested) ? requested : 443;
+}
+
 async function benchHttpTarget(spark, configuredPorts, body) {
+  const provider = body?.provider != null ? String(body.provider).trim() : "";
+  if (provider) {
+    const resolved = await resolveBenchProvider(provider, body?.modelId);
+    const port = listedBenchPort(configuredPorts, body);
+    return {
+      port,
+      host: null,
+      tls: false,
+      custom: true,
+      apiKey: resolved.apiKey,
+      provider,
+      resolveTarget: async ({ onStatus }) => {
+        onStatus?.(`Reaching ${resolved.baseUrl}…`);
+        return {
+          host: resolved.host,
+          port: resolved.port,
+          tls: resolved.tls,
+          baseUrl: resolved.baseUrl,
+          extraHeaders: resolved.extraHeaders,
+          providerChat: true,
+          via: "provider",
+          close: onceClose(() => {}),
+        };
+      },
+    };
+  }
+
   const hostRaw = body?.host != null ? String(body.host).trim() : "";
   if (hostRaw) {
     const parsed = parseLlmTargetInput(hostRaw, body?.port, body?.tls);
@@ -1682,8 +1717,9 @@ app.post("/api/sparks/:id/llm/bench", async (req, res) => {
       contextTokens: req.body?.contextTokens,
       debug: benchDebug,
       apiKey: target.apiKey,
-      host: target.host,
+      host: target.provider ? null : target.host,
       tls: target.tls,
+      provider: target.provider || null,
       resolveTarget: target.resolveTarget,
       sampleHardware:
         benchDebug && monitor && !target.custom
@@ -1856,8 +1892,9 @@ app.post("/api/sparks/:id/llm/prefill-bench", async (req, res) => {
       modelId,
       contextSizes: req.body?.contextSizes,
       apiKey: target.apiKey,
-      host: target.host,
+      host: target.provider ? null : target.host,
       tls: target.tls,
+      provider: target.provider || null,
       resolveTarget: target.resolveTarget,
     });
     res.status(202).json(job);
@@ -2052,8 +2089,9 @@ app.post("/api/sparks/:id/llm/quality-bench", async (req, res) => {
       cost,
       ...options,
       apiKey: target.apiKey,
-      host: target.host,
+      host: target.provider ? null : target.host,
       tls: target.tls,
+      provider: target.provider || null,
       resolveTarget: target.resolveTarget,
     });
     res.status(202).json(job);
@@ -2247,7 +2285,11 @@ app.post("/api/sparks/:id/llm/quality-bench/:benchId/resume", async (req, res) =
     ctx = await qualityRunContext(spark, {
       port: job.config.port,
       modelId: job.config.modelId,
-      ...(job.config.host ? { host: job.config.host, tls: job.config.tls } : {}),
+      ...(job.config.provider
+        ? { provider: job.config.provider }
+        : job.config.host
+          ? { host: job.config.host, tls: job.config.tls }
+          : {}),
     });
   } catch (err) {
     return res.status(err.status || 400).json({ error: err.message });

@@ -122,6 +122,26 @@ describe("decode served-model selection", () => {
     expect(startDecodeBench).toHaveBeenCalledWith("spark-a", expect.objectContaining({ modelId: "alpha" }));
   });
 
+  it("sends a hosted provider model instead of this Spark's port", async () => {
+    render(<BenchmarkDialog {...props} models={undefined} provider="openrouter" providerCredential modelId="openai/gpt-4o-mini" />);
+    await flush();
+    await click("Run benchmark");
+    expect(startDecodeBench).toHaveBeenCalledWith("spark-a", expect.objectContaining({
+      provider: "openrouter",
+      modelId: "openai/gpt-4o-mini",
+    }));
+    const body = vi.mocked(startDecodeBench).mock.calls.at(-1)?.[1];
+    expect(body).not.toHaveProperty("host");
+  });
+
+  it("does not start a hosted run until a model is chosen", async () => {
+    render(<BenchmarkDialog {...props} models={undefined} provider="openrouter" modelId={null} />);
+    await flush();
+    expect(button("Run benchmark").disabled).toBe(true);
+    await click("Run benchmark");
+    expect(startDecodeBench).not.toHaveBeenCalled();
+  });
+
   it("isolates on-demand remote targets from local IDs and resets on remote change", async () => {
     const { root } = render(<BenchmarkDialog {...props} />);
     await flush(); choose("beta");

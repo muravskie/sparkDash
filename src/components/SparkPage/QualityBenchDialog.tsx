@@ -88,6 +88,10 @@ interface QualityBenchDialogProps {
   modelId: string | null;
   contextLength: number | null;
   remoteTarget?: LlmBenchTarget | null;
+  /** Playground provider id when the page's Remote control is the hosted picker. */
+  provider?: string | null;
+  /** False when that provider has no key on the server. */
+  providerCredential?: boolean | null;
   /** Unit display name for the share-card header. */
   sparkName?: string | null;
   /** Probe backend id for the share card's engine chip. */
@@ -1352,6 +1356,8 @@ export function QualityBenchDialog({
   modelId,
   contextLength,
   remoteTarget = null,
+  provider = null,
+  providerCredential = null,
   sparkName = null,
   engine = null,
   profileEngine = null,
@@ -1395,6 +1401,7 @@ export function QualityBenchDialog({
   const [loadingLast, setLoadingLast] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const benchPort = remoteTarget?.port ?? llmPort;
+  const providerBlocked = Boolean(provider) && (!modelId || providerCredential === false);
   // The port picks the endpoint for a new run; which saved runs are listed (and offered
   // for comparison) is a separate choice, "all" by default so other endpoints stay reachable.
   const [historyScope, setHistoryScope] = useState<number | "all">("all");
@@ -1644,6 +1651,10 @@ export function QualityBenchDialog({
 
   const handleStart = async () => {
     if (startLockRef.current) return;
+    if (providerBlocked) {
+      setError(providerCredential === false ? "This provider has no API key on the server" : "Choose a model");
+      return;
+    }
     const sizes = longSizes.filter(sizeFits);
     if (categories.includes("long") && sizes.length === 0) {
       setError("Select at least one long-context size that fits this model");
@@ -1666,7 +1677,11 @@ export function QualityBenchDialog({
         label: label.trim(),
         noiseFloor,
         modelId: modelId || undefined,
-        ...(remoteTarget ? { host: remoteTarget.host, tls: remoteTarget.tls } : {}),
+        ...(provider
+          ? { provider }
+          : remoteTarget
+            ? { host: remoteTarget.host, tls: remoteTarget.tls }
+            : {}),
       });
       setJob(started);
       startPolling(started.benchId);
@@ -1827,7 +1842,7 @@ export function QualityBenchDialog({
           {starting ? "Starting…" : t("quality.resumeSaved", { count: job.progress.done })}
         </button>
       ) : null}
-      <button type="button" className={`btn ${job?.resumable ? "" : "btn--primary"}`} onClick={() => void handleStart()} disabled={starting || categories.length === 0}>
+      <button type="button" className={`btn ${job?.resumable ? "" : "btn--primary"}`} onClick={() => void handleStart()} disabled={starting || providerBlocked || categories.length === 0}>
         {starting ? "Starting…" : "Run quality bench"}
       </button>
     </>
@@ -2281,7 +2296,7 @@ export function QualityBenchDialog({
               {t("quality.title")}
             </h2>
             <p className="bench-sheet__subtitle">
-              {remoteTarget ? formatLlmBaseUrl(remoteTarget) : `Port ${llmPort}`}
+              {provider ? (modelId || provider) : remoteTarget ? formatLlmBaseUrl(remoteTarget) : `Port ${llmPort}`}
               {(job?.config.modelId || modelId) ? ` · ${job?.config.modelId || modelId}` : ""}
               {job?.config.label ? ` · ${job.config.label}` : ""}
             </p>
@@ -2377,7 +2392,7 @@ export function QualityBenchDialog({
                 type="button"
                 className="bench-btn bench-btn--primary"
                 onClick={() => void handleStart()}
-                disabled={starting || categories.length === 0}
+                disabled={starting || providerBlocked || categories.length === 0}
               >
                 {starting ? t("dialog.starting") : t("quality.run")}
               </button>

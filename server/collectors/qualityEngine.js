@@ -15,6 +15,7 @@
 
 import { fetch as undiciFetch } from "undici";
 import { LLM_STREAM_AGENT } from "./LlmStreaming.js";
+import { benchHeaders } from "./benchTransport.js";
 import { engineRecordLine } from "../../src/shared/qualityBench.js";
 
 const PROBE_TIMEOUT_MS = 20_000;
@@ -85,7 +86,7 @@ export { engineRecordLine };
 
 async function postJson(fetchImpl, url, body, { apiKey = null, signal = null } = {}) {
   /** @type {Record<string, string>} */
-  const headers = { "Content-Type": "application/json", Accept: "application/json" };
+  const headers = benchHeaders({ "Content-Type": "application/json", Accept: "application/json" });
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   const timeout = AbortSignal.timeout(PROBE_TIMEOUT_MS);
   const res = await fetchImpl(url, {
@@ -113,7 +114,7 @@ function bareVersionFromMetrics(text) {
 
 async function getText(fetchImpl, url, { apiKey = null, signal = null } = {}) {
   /** @type {Record<string, string>} */
-  const headers = { Accept: "text/plain" };
+  const headers = benchHeaders({ Accept: "text/plain" });
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   const timeout = AbortSignal.timeout(PROBE_TIMEOUT_MS);
   try {
@@ -131,7 +132,7 @@ async function getText(fetchImpl, url, { apiKey = null, signal = null } = {}) {
 
 async function getJson(fetchImpl, url, { apiKey = null, signal = null } = {}) {
   /** @type {Record<string, string>} */
-  const headers = { Accept: "application/json" };
+  const headers = benchHeaders({ Accept: "application/json" });
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   const timeout = AbortSignal.timeout(PROBE_TIMEOUT_MS);
   try {

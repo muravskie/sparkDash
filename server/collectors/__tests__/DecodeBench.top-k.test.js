@@ -17,6 +17,11 @@ test("only detected TensorFold opts into top_k, consistently across warmup/prefi
     let raw = "";
     req.on("data", chunk => { raw += chunk; });
     req.on("end", () => {
+      if (!raw) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
       const body = JSON.parse(raw);
       requests.push(body);
       res.writeHead(200, { "content-type": "text/event-stream" });

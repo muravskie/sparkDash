@@ -90,6 +90,10 @@ interface BenchmarkDialogProps {
   /** Exact served request IDs; undefined for targets without model discovery. */
   models?: string[];
   remoteTarget?: LlmBenchTarget | null;
+  /** Playground provider id when the page's Remote control is the hosted picker. */
+  provider?: string | null;
+  /** False when that provider has no key on the server. */
+  providerCredential?: boolean | null;
   /** Settings → Benchmark share image: the copy button also carries the card. */
   shareImage?: boolean;
   /** Unit display name for the share-card header. */
@@ -286,6 +290,8 @@ export function BenchmarkDialog({
   modelId,
   models,
   remoteTarget = null,
+  provider = null,
+  providerCredential = null,
   shareImage = false,
   sparkName = null,
   engine = null,
@@ -317,11 +323,13 @@ export function BenchmarkDialog({
   const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const [modelNotice, setModelNotice] = useState<string | null>(null);
   const selectionTargetRef = useRef<string | null>(null);
-  const selectionTarget = JSON.stringify([sparkId, llmPort, remoteTarget?.host, remoteTarget?.port, remoteTarget?.tls]);
-  const availableModels = useMemo(() => remoteTarget ? [] : [...new Set(
+  const selectionTarget = JSON.stringify([sparkId, llmPort, remoteTarget?.host, remoteTarget?.port, remoteTarget?.tls, provider, provider ? modelId : null]);
+  const hostedAway = Boolean(remoteTarget || provider);
+  const availableModels = useMemo(() => hostedAway ? [] : [...new Set(
     (models ?? []).filter((id) => typeof id === "string" && id.trim().length > 0)
-  )], [models, remoteTarget]);
-  const hasModelDiscovery = !remoteTarget && models !== undefined;
+  )], [models, hostedAway]);
+  const hasModelDiscovery = !hostedAway && models !== undefined;
+  const providerBlocked = Boolean(provider) && (!modelId || providerCredential === false);
   const modelSelectionValid = !hasModelDiscovery || (selectedModel !== null && availableModels.includes(selectedModel));
 
   useEffect(() => {
@@ -334,13 +342,13 @@ export function BenchmarkDialog({
     if (!targetChanged && hasModelDiscovery && selectedModel && availableModels.includes(selectedModel)) return;
     const next = hasModelDiscovery
       ? (targetChanged && modelId && availableModels.includes(modelId) ? modelId : availableModels[0] ?? null)
-      : remoteTarget ? null : modelId;
+      : provider ? modelId : remoteTarget ? null : modelId;
     if (targetChanged) setModelNotice(null);
     else if (hasModelDiscovery && selectedModel && selectedModel !== next) {
       setModelNotice(next ? `Selected model is no longer served. Switched to ${next}.` : "No models are currently served by this target.");
     } else setModelNotice(null);
     setSelectedModel(next);
-  }, [open, selectionTarget, hasModelDiscovery, availableModels, modelId, remoteTarget, selectedModel]);
+  }, [open, selectionTarget, hasModelDiscovery, availableModels, modelId, remoteTarget, provider, selectedModel]);
 
   const stopPoll = useCallback(() => {
     if (pollRef.current != null) {
@@ -539,6 +547,10 @@ export function BenchmarkDialog({
 
   const handleStart = async () => {
     if (startLockRef.current) return;
+    if (providerBlocked) {
+      setError(providerCredential === false ? "This provider has no API key on the server" : "Choose a model");
+      return;
+    }
     if (!modelSelectionValid) {
       setError(t("decode.errorModel"));
       return;
@@ -578,14 +590,16 @@ export function BenchmarkDialog({
         port: benchPort,
         concurrencies: selected,
         maxTokens,
-        modelId: selectedModel || undefined,
+        modelId: provider ? modelId || undefined : selectedModel || undefined,
         promptTypes,
         temperature,
         thinking,
         ...(contextTokens > 0 ? { contextTokens } : {}),
-        ...(remoteTarget
-          ? { host: remoteTarget.host, tls: remoteTarget.tls }
-          : {}),
+        ...(provider
+          ? { provider }
+          : remoteTarget
+            ? { host: remoteTarget.host, tls: remoteTarget.tls }
+            : {}),
       });
       setJob(started);
       startPolling(started.benchId);
@@ -1021,7 +1035,7 @@ export function BenchmarkDialog({
               type="button"
               className="btn btn--primary"
               onClick={() => void handleStart()}
-              disabled={starting || selected.length === 0 || promptTypes.length === 0}
+              disabled={starting || providerBlocked || selected.length === 0 || promptTypes.length === 0}
             >
               {starting ? t("dialog.starting") : t("dialog.run")}
             </button>
@@ -1104,9 +1118,11 @@ export function BenchmarkDialog({
               {t("decode.title")}
             </h2>
             <p className="bench-sheet__subtitle">
-              {remoteTarget
-                ? formatLlmBaseUrl(remoteTarget)
-                : `Port ${llmPort}`}
+              {provider
+                ? (modelId || provider)
+                : remoteTarget
+                  ? formatLlmBaseUrl(remoteTarget)
+                  : `Port ${llmPort}`}
               {resultModelId ? ` · ${resultModelId}` : ""}
             </p>
           </div>
@@ -1187,7 +1203,7 @@ export function BenchmarkDialog({
                 type="button"
                 className="bench-btn bench-btn--primary"
                 onClick={() => void handleStart()}
-                disabled={starting || selected.length === 0 || promptTypes.length === 0 || !modelSelectionValid}
+                disabled={starting || providerBlocked || selected.length === 0 || promptTypes.length === 0 || !modelSelectionValid}
               >
                 {starting ? t("dialog.starting") : t("dialog.run")}
               </button>

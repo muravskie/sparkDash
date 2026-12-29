@@ -6,6 +6,7 @@
  */
 
 import { Agent, fetch as undiciFetch } from "undici";
+import { adaptProviderBody, benchHeaders } from "./benchTransport.js";
 
 /** Response headers worth keeping for request correlation / debugging. */
 const DEBUG_HEADER_RE =
@@ -648,17 +649,18 @@ async function runStreamingRequestOnce(
 
   try {
     /** @type {Record<string, string>} */
-    const headers = {
+    const headers = benchHeaders({
       "Content-Type": "application/json",
       Accept: "text/event-stream",
-    };
+    });
     const key = apiKey != null ? String(apiKey).trim() : "";
     if (key) headers.Authorization = `Bearer ${key}`;
+    const payload = adaptProviderBody(body);
 
     const response = await undiciFetch(url, {
       method: "POST",
       headers,
-      body: JSON.stringify(body),
+      body: JSON.stringify(payload),
       signal,
       dispatcher: LLM_STREAM_AGENT,
     });

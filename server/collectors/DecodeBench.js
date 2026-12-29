@@ -39,7 +39,9 @@ import {
   DECODE_BENCH_TYPES,
   DECODE_CODE_WARMUP_PROMPT,
 } from "../../src/shared/llmPrompts.js";
-import { formatLlmBaseUrl } from "../../src/shared/llmTarget.js";
+import { benchBaseUrl } from "../../src/shared/llmTarget.js";
+import { adoptBenchTarget } from "./benchTransport.js";
+import { probeEngine } from "./qualityEngine.js";
 import {
   PREFILL_MAX_CONTEXT_SIZE,
   PREFILL_MIN_CONTEXT_SIZE,
@@ -734,7 +736,7 @@ export class DecodeBenchManager {
   /** Rolling token rate for this unit's own benchmark, never a custom remote target. */
   getLiveDecodeTps(sparkId, port) {
     const job = this.jobs.get(this.activeBySpark.get(sparkId));
-    if (!job || job.status !== "running" || job.config.port !== port || job.config.host) return null;
+    if (!job || job.status !== "running" || job.config.port !== port || job.config.host || job.config.provider) return null;
     return Number.isFinite(job.progress.liveTps) ? Math.max(0, job.progress.liveTps) : 0;
   }
 
@@ -991,6 +993,7 @@ export class DecodeBenchManager {
       resolveTarget = null,
       host: rawHost = null,
       tls: rawTls = false,
+      provider: rawProvider = null,
       owner = null,
     } = opts;
 
@@ -1070,12 +1073,14 @@ export class DecodeBenchManager {
         promptType: promptTypes[0],
         temperature,
         thinking,
-        ...(backend === "tensorfold" ? { topK: 20 } : {}),
+          ...(backend === "tensorfold" ? { topK: 20 } : {}),
         ...(contextTokens > 0 ? { contextTokens } : {}),
         ...(debugOn ? { debug: true } : {}),
-        ...(rawHost
-          ? { host: String(rawHost).trim(), tls: Boolean(rawTls) }
-          : {}),
+        ...(rawProvider
+          ? { provider: String(rawProvider).trim() }
+          : rawHost
+            ? { host: String(rawHost).trim(), tls: Boolean(rawTls) }
+            : {}),
       },
       progress: {
         currentConcurrency: null,
@@ -1089,6 +1094,7 @@ export class DecodeBenchManager {
       _abort: abort,
       _debug: debugOn,
       _apiKey: apiKey != null && String(apiKey).trim() ? String(apiKey).trim() : null,
+      _backend: backend || null,
       _sampleHardware:
         debugOn && typeof sampleHardware === "function" ? sampleHardware : null,
       _resolveTarget: typeof resolveTarget === "function" ? resolveTarget : null,
@@ -1123,6 +1129,8 @@ export class DecodeBenchManager {
     let host = lanIp;
     let port = job.config.port;
     let tls = Boolean(job.config.tls);
+    /** @type {{ baseUrl?: string } | null} */
+    let resolved = null;
     try {
       if (typeof job._resolveTarget === "function") {
         job.progress.message = "Connecting to LLM…";
@@ -1134,6 +1142,8 @@ export class DecodeBenchManager {
           },
           signal: job._abort.signal,
         });
+        resolved = target;
+        adoptBenchTarget(target);
         host = target?.host || host;
         port = Number.isInteger(target?.port) ? target.port : port;
         if (target?.tls != null) tls = Boolean(target.tls);
@@ -1142,7 +1152,23 @@ export class DecodeBenchManager {
           job.progress.message = "Warming up via SSH tunnel…";
         }
       }
-      const baseUrl = formatLlmBaseUrl({ host, port, tls });
+      const baseUrl = benchBaseUrl(resolved, { host, port, tls });
+      if (!job._abort.signal.aborted) {
+        job.progress.message = "Probing engine…";
+        this._checkpointActive();
+        try {
+          job.engine = await probeEngine(baseUrl, {
+            modelId: job.config.modelId,
+            apiKey: job._apiKey,
+            signal: job._abort.signal,
+            backend: job._backend,
+            logprobs: false,
+          });
+        } catch (err) {
+          job.engine = { record: null, capabilities: null, error: err?.message || String(err), probedAt: Date.now() };
+        }
+        if (!job.config.modelId && job.engine?.record?.modelId) job.config.modelId = job.engine.record.modelId;
+      }
       const promptTypes =
         Array.isArray(job.config.promptTypes) && job.config.promptTypes.length
           ? job.config.promptTypes
@@ -1204,7 +1230,7 @@ export class DecodeBenchManager {
             temperature: job.config.temperature,
             thinking: job.config.thinking,
             topK: job.config.topK,
-            contextTokens: job.config.contextTokens || 0,
+              contextTokens: job.config.contextTokens || 0,
             contextSalt: job.benchId,
             onPrefill: (done, total) => {
               job.progress.prefill = { done, total };
@@ -1314,6 +1340,7 @@ function publicJob(job) {
     config: { ...job.config },
     progress: { ...job.progress },
     results: job.results,
+    engine: job.engine ?? null,
     error: job.error,
     durationMs:
       job.completedAt != null

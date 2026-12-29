@@ -1840,6 +1840,8 @@ export interface StartDecodeBenchRequest {
   /** On-demand remote LLM host (hostname or URL). Skips this Spark's LAN/SSH path. */
   host?: string;
   tls?: boolean;
+  /** Playground provider id. The server holds the key and the provider base URL. */
+  provider?: string;
 }
 
 // ─── LLM prefill benchmark ───────────────────────────────
@@ -1923,6 +1925,8 @@ export interface StartPrefillBenchRequest {
   modelId?: string | null;
   host?: string;
   tls?: boolean;
+  /** Playground provider id. The server holds the key and the provider base URL. */
+  provider?: string;
 }
 
 // ─── LLM quality benchmark ───────────────────────────────
@@ -2333,6 +2337,8 @@ export interface StartQualityBenchRequest {
   modelId?: string | null;
   host?: string;
   tls?: boolean;
+  /** Playground provider id. The server holds the key and the provider base URL. */
+  provider?: string;
 }
 
 // ─── LLM Prompt Showcase ─────────────────────────────────

@@ -44,6 +44,10 @@ interface PrefillBenchDialogProps {
   modelId: string | null;
   contextLength: number | null;
   remoteTarget?: LlmBenchTarget | null;
+  /** Playground provider id when the page's Remote control is the hosted picker. */
+  provider?: string | null;
+  /** False when that provider has no key on the server. */
+  providerCredential?: boolean | null;
   /** Settings → Benchmark share image: the copy button also carries the card. */
   shareImage?: boolean;
   /** Unit display name for the share-card header. */
@@ -228,6 +232,8 @@ export function PrefillBenchDialog({
   modelId,
   contextLength,
   remoteTarget = null,
+  provider = null,
+  providerCredential = null,
   shareImage = false,
   sparkName = null,
   engine = null,
@@ -251,6 +257,7 @@ export function PrefillBenchDialog({
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const copyResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const benchPort = remoteTarget?.port ?? llmPort;
+  const providerBlocked = Boolean(provider) && (!modelId || providerCredential === false);
 
   const stopPoll = useCallback(() => {
     if (pollRef.current != null) {
@@ -452,6 +459,10 @@ export function PrefillBenchDialog({
 
   const handleStart = async () => {
     if (startLockRef.current) return;
+    if (providerBlocked) {
+      setError(providerCredential === false ? "This provider has no API key on the server" : "Choose a model");
+      return;
+    }
     const sizes = selected.filter(sizeFits);
     if (sizes.length === 0) {
       setError(t("prefill.errorSelectFittingSize"));
@@ -467,9 +478,11 @@ export function PrefillBenchDialog({
         port: benchPort,
         contextSizes: sizes,
         modelId: modelId || undefined,
-        ...(remoteTarget
-          ? { host: remoteTarget.host, tls: remoteTarget.tls }
-          : {}),
+        ...(provider
+          ? { provider }
+          : remoteTarget
+            ? { host: remoteTarget.host, tls: remoteTarget.tls }
+            : {}),
       });
       setJob(started);
       startPolling(started.benchId);
@@ -779,7 +792,7 @@ export function PrefillBenchDialog({
               type="button"
               className="btn btn--primary"
               onClick={() => void handleStart()}
-              disabled={starting || selected.filter(sizeFits).length === 0}
+              disabled={starting || providerBlocked || selected.filter(sizeFits).length === 0}
             >
               {starting ? t("dialog.starting") : t("dialog.run")}
             </button>
@@ -855,9 +868,11 @@ export function PrefillBenchDialog({
               {t("prefill.title")}
             </h2>
             <p className="bench-sheet__subtitle">
-              {remoteTarget
-                ? formatLlmBaseUrl(remoteTarget)
-                : `Port ${llmPort}`}
+              {provider
+                ? (modelId || provider)
+                : remoteTarget
+                  ? formatLlmBaseUrl(remoteTarget)
+                  : `Port ${llmPort}`}
               {resultModelId ? ` · ${resultModelId}` : ""}
             </p>
           </div>
@@ -942,7 +957,7 @@ export function PrefillBenchDialog({
                 type="button"
                 className="bench-btn bench-btn--primary"
                 onClick={() => void handleStart()}
-                disabled={starting || selected.filter(sizeFits).length === 0}
+                disabled={starting || providerBlocked || selected.filter(sizeFits).length === 0}
               >
                 {starting ? t("dialog.starting") : t("dialog.run")}
               </button>

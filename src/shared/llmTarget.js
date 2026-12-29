@@ -4,6 +4,19 @@
  */
 
 /**
+ * A provider target carries its own base URL, including a path prefix such as
+ * `/api` or `/inference/go`. Host/port targets keep the plain origin.
+ * @param {{ baseUrl?: string } | null | undefined} target
+ * @param {{ host: string, port: number, tls?: boolean }} fallback
+ * @returns {string}
+ */
+export function benchBaseUrl(target, fallback) {
+  const explicit = typeof target?.baseUrl === "string" ? target.baseUrl.trim().replace(/\/$/, "") : "";
+  if (explicit) return explicit;
+  return formatLlmBaseUrl(fallback);
+}
+
+/**
  * @param {{ host: string, port: number, tls?: boolean }} target
  * @returns {string}
  */

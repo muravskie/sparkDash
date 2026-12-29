@@ -27,7 +27,8 @@ import {
   formatContextSize,
   parseContextSize,
 } from "../../src/shared/prefillBench.js";
-import { formatLlmBaseUrl } from "../../src/shared/llmTarget.js";
+import { benchBaseUrl } from "../../src/shared/llmTarget.js";
+import { adoptBenchTarget } from "./benchTransport.js";
 import { probeEngine } from "./qualityEngine.js";
 import { prefillAimTokens, prefillFitsContext } from "../../src/shared/contextFit.js";
 
@@ -695,6 +696,7 @@ export class PrefillBenchManager {
       resolveTarget = null,
       host: rawHost = null,
       tls: rawTls = false,
+      provider: rawProvider = null,
       owner = null,
     } = opts;
 
@@ -746,9 +748,11 @@ export class PrefillBenchManager {
         modelId: modelId || null,
         contextSizes,
         contextLength: Number.isFinite(ctx) && ctx > 0 ? Math.round(ctx) : null,
-        ...(rawHost
-          ? { host: String(rawHost).trim(), tls: Boolean(rawTls) }
-          : {}),
+        ...(rawProvider
+          ? { provider: String(rawProvider).trim() }
+          : rawHost
+            ? { host: String(rawHost).trim(), tls: Boolean(rawTls) }
+            : {}),
       },
       progress: {
         currentContext: null,
@@ -807,6 +811,7 @@ export class PrefillBenchManager {
           signal: job._abort.signal,
         });
         resolved = target;
+        adoptBenchTarget(target);
         host = target?.host || host;
         port = Number.isInteger(target?.port) ? target.port : port;
         if (target?.tls != null) tls = Boolean(target.tls);
@@ -815,7 +820,7 @@ export class PrefillBenchManager {
           job.progress.message = "Warming up via SSH tunnel…";
         }
       }
-      const baseUrl = formatLlmBaseUrl({ host, port, tls });
+      const baseUrl = benchBaseUrl(resolved, { host, port, tls });
       if (!job._abort.signal.aborted) {
         job.progress.message = "Probing engine…";
         this._checkpointActive();

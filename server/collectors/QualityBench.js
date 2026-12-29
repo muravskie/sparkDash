@@ -45,7 +45,8 @@ import {
   QUALITY_MAX_CONCURRENCY,
   QUALITY_MAX_LONG_ITEMS,
 } from "../../src/shared/qualityBench.js";
-import { formatLlmBaseUrl } from "../../src/shared/llmTarget.js";
+import { benchBaseUrl } from "../../src/shared/llmTarget.js";
+import { adoptBenchTarget, benchHeaders } from "./benchTransport.js";
 import { noiseSummary, planPasses, probeEngine, thinkingWarnings } from "./qualityEngine.js";
 import { qualityFamilyKey, qualityIntervals, qualityProfile } from "../../src/shared/qualityBench.js";
 import { runDivergenceItem } from "./qualityDivergence.js";
@@ -126,7 +127,7 @@ export function normalizeQualityOptions(raw = {}) {
  */
 export async function fetchModelInfo(baseUrl, { apiKey = null, signal = null } = {}) {
   /** @type {Record<string, string>} */
-  const headers = { Accept: "application/json" };
+  const headers = benchHeaders({ Accept: "application/json" });
   const key = apiKey != null ? String(apiKey).trim() : "";
   if (key) headers.Authorization = `Bearer ${key}`;
   const timeout = AbortSignal.timeout(MODEL_INFO_TIMEOUT_MS);
@@ -783,6 +784,7 @@ export class QualityBenchManager {
       resolveTarget = null,
       host: rawHost = null,
       tls: rawTls = false,
+      provider: rawProvider = null,
       owner = null,
       backend = null,
       unit = null,
@@ -821,7 +823,11 @@ export class QualityBenchManager {
         // WP1: only a named profile carries a headline overall; a custom category set is a partial run.
         profile: qualityProfile(settings.categories),
         ...settings,
-        ...(rawHost ? { host: String(rawHost).trim(), tls: Boolean(rawTls) } : {}),
+        ...(rawProvider
+          ? { provider: String(rawProvider).trim() }
+          : rawHost
+            ? { host: String(rawHost).trim(), tls: Boolean(rawTls) }
+            : {}),
       },
       progress: {
         currentCategory: null,
@@ -1088,6 +1094,8 @@ export class QualityBenchManager {
     let host = lanIp;
     let port = job.config.port;
     let tls = Boolean(job.config.tls);
+    /** @type {{ baseUrl?: string } | null} */
+    let resolved = null;
     const signal = job._abort.signal;
     // A cancel, a fatal stop or a shutdown must wake parked workers so the run can finish.
     signal.addEventListener("abort", () => this._releaseGate(job), { once: true });
@@ -1102,12 +1110,14 @@ export class QualityBenchManager {
           },
           signal,
         });
+        resolved = target;
+        adoptBenchTarget(target);
         host = target?.host || host;
         port = Number.isInteger(target?.port) ? target.port : port;
         if (target?.tls != null) tls = Boolean(target.tls);
         job._closeTarget = typeof target?.close === "function" ? target.close : null;
       }
-      const baseUrl = formatLlmBaseUrl({ host, port, tls });
+      const baseUrl = benchBaseUrl(resolved, { host, port, tls });
 
       if (!signal.aborted && (!job.config.modelId || job.config.contextLength == null)) {
         job.progress.message = "Reading /v1/models…";

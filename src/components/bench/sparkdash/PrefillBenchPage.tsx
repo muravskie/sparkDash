@@ -5,7 +5,7 @@ import { BenchTargetFrame } from "./BenchTargetFrame";
 /** Prefill benchmark as a page: prompt-processing tok/s and TTFT across context sizes. */
 export function PrefillBenchPage({ spark, benchShareImage = false }: { spark: SparkSnapshot | null; benchShareImage?: boolean }) {
   return (
-    <BenchTargetFrame spark={spark} benchShareImage={benchShareImage}>
+    <BenchTargetFrame spark={spark} benchShareImage={benchShareImage} remoteForm="provider">
       {(t) => <PrefillBenchDialog variant="page" {...t} />}
     </BenchTargetFrame>
   );
