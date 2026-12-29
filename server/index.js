@@ -559,8 +559,8 @@ const alertsRuntime = createAlertsRuntime({
 const app = express();
 const server = createServer(app);
 
-// The copied playground posts a full conversation. Other routes keep the default limit.
-app.use("/api/sparks/:id/playground/stream", express.json({ limit: "8mb" }));
+// The playground posts a full conversation, including file data. Other routes keep the default limit.
+app.use("/api/sparks/:id/playground/stream", express.json({ limit: "100mb" }));
 app.use("/api/playground/html-preview", express.json({ limit: "2mb" }));
 app.use(express.json());
 // Registered ahead of the auth middleware: a remote browser holding no token

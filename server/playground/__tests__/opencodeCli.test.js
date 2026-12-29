@@ -38,6 +38,14 @@ test("a single user message stays the prompt", () => {
     { role: "system", content: "Be brief" },
     { role: "user", content: "Hi" },
   ]), /System: Be brief\n\nUser: Hi/);
+  assert.equal(promptFromMessages([{
+    role: "user",
+    content: [
+      { type: "text", text: "What is this?" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,aGk=" } },
+      { type: "file", file: { filename: "notes.md", file_data: "data:text/plain;base64,aGk=" } },
+    ],
+  }]), "What is this?\n\n[image]\n\n[file notes.md]");
 });
 
 test("json events become content without repeating a streamed part", () => {

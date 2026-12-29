@@ -10,11 +10,13 @@ Format: version sections are listed newest first.
 ## [Unreleased]
 
 ### Added
+- **Playground keeps an open conversation when you leave the tab, and accepts image and file parts.** Switching away no longer drops an active stream. Go protocols forward those parts, and the stream body limit is 100 MB so the attachments can arrive.
 - **Playground Prompt runs records Model and Engine, and selected rows can be deleted.** The table now shows those two columns between Timestamp and User prompt. New sends store the served model name and engine; older rows are filled from the saved request or the currently selected target when that data is still available. **Delete** after **Replay selected** removes the checked rows and keeps conversation-history imports from bringing them back.
 - **Playground reply status lines include the model and engine.** After a turn finishes, the statistics line names the served model and engine. Older saved replies are filled from the matching prompt run or the currently selected target when that data is still available.
 - **Playground Prompt runs show an attached filename as the user prompt.** A file-only send such as `2D_Genetic_algorithm.md` already titles the conversation picker; the Prompt runs table now uses that same title, including older rows whose typed prompt was empty.
 
 ### Fixed
+- **Playground large-output requests read Tandem tokenize budgets.** When `/tokenize` has no window, the relay asks `/v1/tokenize` and the model card.
 - **The LLM probe recognizes BARE and Basalt.** BARE is read from its Prometheus counters and build version. Basalt is read from `/health` and its JSON `/metrics`. A model card that names `bare` replaces the unnamed-vLLM fallback.
 - **Playground and the Decode, Prefill, and Quality panels show the registry engine.** The Models page already named the serving profile's engine, such as `spark.cu v11-lossless 5776b4a`. Those other panels labelled the same port `vllm`, because the probe treats an unnamed OpenAI server as vLLM. They now use the Models-page profile name and engine. Playground still sends requests with the probe backend, so vLLM thinking-budget and presence-penalty fields stay available.
 - **Playground reply status and Prompt runs use the registry engine.** The header already named the serving profile, but saved replies and Prompt runs kept the probe id `vllm`. Those rows now show the registry engine, and older rows that stored the probe id are rewritten when the current target still names that profile.

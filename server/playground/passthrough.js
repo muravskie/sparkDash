@@ -68,6 +68,31 @@ export function applyPresence(payload, engine) {
 }
 
 /**
+ * Prompt length and context window from a tokenize body and, when that body
+ * has no window, the model card. vLLM reports count and max_model_len.
+ * Tandem reports tokens, and the window on the model card.
+ * @param {unknown} tokenize
+ * @param {unknown} models
+ * @param {unknown} modelId
+ * @returns {{ prompt: number, context: number } | null}
+ */
+export function outputBudget(tokenize, models, modelId) {
+  const doc = tokenize && typeof tokenize === "object" ? tokenize : null;
+  const prompt = doc?.count ?? doc?.tokens;
+  let context = doc?.max_model_len;
+  if (!Number.isInteger(context)) {
+    const rows = models && typeof models === "object" ? models.data : null;
+    const wanted = typeof modelId === "string" ? modelId : "";
+    const row = Array.isArray(rows)
+      ? rows.find((item) => item?.id === wanted) || rows[0]
+      : null;
+    context = row?.max_model_len ?? row?.tandem?.context_length;
+  }
+  if (!Number.isInteger(prompt) || !Number.isInteger(context) || prompt < 0 || context <= 0) return null;
+  return { prompt, context };
+}
+
+/**
  * @param {string} baseUrl
  * @param {string | null | undefined} apiKey
  * @param {string | null | undefined} engine
@@ -83,12 +108,18 @@ async function fitOutputBudget(baseUrl, apiKey, engine, payload, signal) {
   for (const key of ["model", "messages", "chat_template_kwargs", "reasoning_effort", "tools", "tool_choice"]) {
     if (key in payload) tokenize[key] = payload[key];
   }
-  const data = await readEngineDocument(baseUrl, "/tokenize", { apiKey, signal, method: "POST", body: tokenize });
-  const prompt = data?.count;
-  const context = data?.max_model_len;
-  if (!Number.isInteger(prompt) || !Number.isInteger(context) || prompt < 0 || context <= 0) {
+  const request = { apiKey, signal, method: "POST", body: tokenize };
+  let data = await readEngineDocument(baseUrl, "/tokenize", request);
+  let budget = outputBudget(data, null, payload.model);
+  if (!budget) {
+    data = await readEngineDocument(baseUrl, "/v1/tokenize", request);
+    const models = await readEngineDocument(baseUrl, "/v1/models", { apiKey, signal });
+    budget = outputBudget(data, models, payload.model);
+  }
+  if (!budget) {
     throw fail("Cannot determine the engine context budget for this large output request", 503);
   }
+  const { prompt, context } = budget;
   if (prompt >= context) {
     throw fail("Conversation fills the engine context window; start a new conversation or shorten it", 422);
   }

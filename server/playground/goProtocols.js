@@ -63,9 +63,97 @@ function count(value) {
 function textOf(value) {
   if (typeof value === "string") return value;
   if (value == null) return "";
-  if (Array.isArray(value)) return value.map((part) => textOf(part && typeof part === "object" ? part.text ?? part.content : part)).join("");
+  if (Array.isArray(value)) return value.map((part) => textOf(part && typeof part === "object" ? part.text ?? part.content : part)).filter(Boolean).join("\n");
   if (typeof value === "object") return textOf(value.text ?? value.content ?? "");
   return String(value);
+}
+
+/**
+ * @param {unknown} value
+ */
+function imageUrl(value) {
+  const raw = typeof value === "string" ? value : value && typeof value === "object" ? value.url : "";
+  if (typeof raw !== "string") return "";
+  const url = raw.trim();
+  if (/^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=\s]+$/i.test(url)) return url;
+  if (/^https:\/\/\S+$/i.test(url) && url.length <= 2000) return url;
+  return "";
+}
+
+/**
+ * @param {string} url
+ */
+function parsedDataUrl(url) {
+  const match = /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)$/i.exec(url.trim());
+  if (!match) return null;
+  return { mediaType: match[1].toLowerCase(), data: match[2].replace(/\s/g, "") };
+}
+
+/**
+ * @param {unknown} content
+ * @param {(part: object) => object | null} convert
+ */
+function mediaBlocks(content, convert) {
+  if (!Array.isArray(content)) return [];
+  const blocks = [];
+  for (const part of content) {
+    if (!part || typeof part !== "object") continue;
+    const block = convert(part);
+    if (block) blocks.push(block);
+  }
+  return blocks;
+}
+
+/**
+ * @param {object} part
+ */
+function anthropicMedia(part) {
+  if (part.type === "image_url") {
+    const url = imageUrl(part.image_url);
+    const parsed = parsedDataUrl(url);
+    if (parsed?.mediaType.startsWith("image/")) return { type: "image", source: { type: "base64", media_type: parsed.mediaType, data: parsed.data } };
+    if (url.startsWith("https://")) return { type: "image", source: { type: "url", url } };
+  }
+  if (part.type === "file" && part.file && typeof part.file.file_data === "string") {
+    const parsed = parsedDataUrl(part.file.file_data);
+    if (!parsed) return null;
+    const title = typeof part.file.filename === "string" && part.file.filename.trim() ? part.file.filename.trim().slice(0, 180) : "file";
+    return { type: "document", title, source: { type: "base64", media_type: parsed.mediaType, data: parsed.data } };
+  }
+  return null;
+}
+
+/**
+ * @param {object} part
+ */
+function googleMedia(part) {
+  if (part.type === "image_url") {
+    const url = imageUrl(part.image_url);
+    const parsed = parsedDataUrl(url);
+    if (parsed?.mediaType.startsWith("image/")) return { inlineData: { mimeType: parsed.mediaType, data: parsed.data } };
+    if (url.startsWith("https://")) return { fileData: { mimeType: "image/*", fileUri: url } };
+  }
+  if (part.type === "file" && part.file && typeof part.file.file_data === "string") {
+    const parsed = parsedDataUrl(part.file.file_data);
+    if (!parsed) return null;
+    return { inlineData: { mimeType: parsed.mediaType, data: parsed.data } };
+  }
+  return null;
+}
+
+/**
+ * @param {object} part
+ */
+function responsesMedia(part) {
+  if (part.type === "image_url") {
+    const url = imageUrl(part.image_url);
+    if (url) return { type: "input_image", image_url: url };
+  }
+  if (part.type === "file" && part.file && typeof part.file.file_data === "string" && parsedDataUrl(part.file.file_data)) {
+    const filename = typeof part.file.filename === "string" && part.file.filename.trim() ? part.file.filename.trim().slice(0, 180) : "file";
+    return { type: "input_file", filename, file_data: part.file.file_data.trim() };
+  }
+  return null;
 }
 
 /**
@@ -185,7 +273,14 @@ function responsesRequest(body, modelId) {
       continue;
     }
     const text = textOf(message?.content);
-    if (text) input.push({ role: role === "assistant" ? "assistant" : "user", content: text });
+    const media = mediaBlocks(message?.content, responsesMedia);
+    const roleName = role === "assistant" ? "assistant" : "user";
+    if (media.length) {
+      const content = [];
+      if (text) content.push({ type: "input_text", text });
+      content.push(...media);
+      input.push({ role: roleName, content });
+    } else if (text) input.push({ role: roleName, content: text });
   }
   if (!input.length) throw fail("messages are required", 400);
   /** @type {Record<string, unknown>} */
@@ -213,6 +308,7 @@ function anthropicBlocks(message) {
   const blocks = [];
   const text = textOf(message?.content);
   if (text) blocks.push({ type: "text", text });
+  if (message?.role !== "tool") blocks.push(...mediaBlocks(message?.content, anthropicMedia));
   if (message?.role === "assistant" && Array.isArray(message.tool_calls)) {
     for (const call of message.tool_calls) {
       let input = {};
@@ -314,6 +410,7 @@ function googleRequest(body, _modelId) {
     } else {
       const text = textOf(message?.content);
       if (text) parts.push({ text });
+      parts.push(...mediaBlocks(message?.content, googleMedia));
       if (message?.role === "assistant" && Array.isArray(message.tool_calls)) {
         for (const call of message.tool_calls) {
           let args = {};

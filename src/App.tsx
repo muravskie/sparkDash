@@ -1,6 +1,6 @@
 import { BenchIcon } from "./components/bench/BenchIcon";
 import { setConfiguredTimeZone } from "./shared/timeZone";
-import { useState, useCallback, useEffect, useMemo } from "react";
+import { Fragment, useState, useCallback, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useBenchLabels } from "./components/shell/useBenchLabels";
 import { useSnapshot } from "./hooks/useSnapshot";
@@ -299,9 +299,15 @@ function DashboardApp() {
   const benchType = benchTypeOf(activeId);
   const hideWorkers = settings?.hideWorkers ?? false;
   // Charts read the time zone from a module value; set it before the pages render, and
-  // re-key <main> below so a change in Settings redraws them.
+  // re-key the chart pages below so a change in Settings redraws them.
   const chartTimeZone = settings?.timeZone ?? "";
   setConfiguredTimeZone(chartTimeZone);
+  // Keep Playground mounted once visited so active streams and replay batches survive tab switches.
+  const [playgroundVisited, setPlaygroundVisited] = useState(activeId === PLAYGROUND_ID);
+  const playgroundMounted = playgroundVisited || activeId === PLAYGROUND_ID;
+  useEffect(() => {
+    if (activeId === PLAYGROUND_ID) setPlaygroundVisited(true);
+  }, [activeId]);
   const hiddenWorkerIds = useMemo(() => {
     if (!hideWorkers) return new Set<string>();
     return new Set(
@@ -608,83 +614,88 @@ function DashboardApp() {
               stale={telemetryStale}
             />
             <ErrorBanner message={actionErrorMessage} onDismiss={() => setActionError(null)} />
-            <main key={chartTimeZone} className={telemetryStale || !connected ? "telemetry-stale" : undefined}>
-              {activeId === TOKENS_ID ? (
-                <TokensPage sparks={displaySparks} onSelectSpark={navigate} />
-              ) : activeId === COST_ID ? (
-                <CostPage />
-              ) : activeId === API_KEYS_ID ? (
-                apiKeysEnabled ? <ApiKeysPage /> : null
-              ) : activeId === ENERGY_ID ? (
-                <EnergyPage sparks={displaySparks} settings={settings} onSelectSpark={navigate} />
-              ) : activeId === TEMPS_ID ? (
-                <TempsPage sparks={displaySparks} onSelectSpark={navigate} />
-              ) : activeId === ACTIVITY_ID ? (
-                <ActivityPage sparks={displaySparks} onSelectSpark={navigate} />
-              ) : activeId === STORAGE_ID ? (
-                <StoragePage sparks={displaySparks} />
-              ) : activeId === SHOWCASE_ID ? (
-                <ShowcaseView sparks={displaySparks} />
-              ) : activeId === PLAYGROUND_ID ? (
-                <PlaygroundPage sparks={displaySparks} />
-              ) : activeId === MODELS_ID ? (
-                <ModelsPage sparks={displaySparks} />
-              ) : activeId === AGENT_ID ? (
-                <AgentPage />
-              ) : benchType ? (
-                <BenchPage type={benchType} sparks={displaySparks} benchShareImage={settings?.benchShareImage ?? false} />
-              ) : isOverview ? (
-                <OverviewPage
-                  sparks={displaySparks}
-                  hideOffline={settings?.autoHideOffline ?? false}
-                  hideWorkers={hideWorkers}
-                  showFleetEnergy={settings?.showFleetEnergy ?? true}
-                  showInferenceActivity={settings?.inferenceActivityEnabled === true}
-                  showFleetExceptions={settings?.showFleetExceptions ?? false}
-                  alertsEnabled={settings?.alertsEnabled ?? false}
-                  serverAlerts={serverAlerts}
-                  showOverviewSearch={settings?.showOverviewSearch ?? false}
-                  showLlmTokenTotals={settings?.showLlmTokenTotals ?? true}
-                  showActivityFeed={settings?.showActivityFeed ?? true}
-                  kpis={{
-                    decode: settings?.showKpiDecode ?? true,
-                    power: settings?.showKpiPower ?? true,
-                    memory: settings?.showKpiMemory ?? true,
-                    tokens: settings?.showKpiTokens ?? true,
-                  }}
-                  showVramBreakdown={settings?.showVramBreakdown ?? true}
-                  temperatureUnit={settings?.temperatureUnit ?? "celsius"}
-                  onSelectSpark={navigate}
-                  onNavigate={navigate}
-                />
-              ) : displayActive ? (
-                <SparkPage
-                  spark={displayActive}
-                  fleet={displaySparks}
-                  showVramBreakdown={settings?.showVramBreakdown ?? true}
-                  temperatureUnit={settings?.temperatureUnit ?? "celsius"}
-                  benchShareImage={settings?.benchShareImage ?? false}
-                  metricsHistory={settings?.metricsHistory ?? false}
-                  onEdit={() => setEditId(displayActive.id)}
-                  onNavigate={navigate}
-                  onAddHarness={() => {
-                    setHarnessSparkId(displayActive.id);
-                    setShowHarness(true);
-                  }}
-                />
-              ) : !fleetLoaded || staleSpark ? null : (
-                <div className="panel mx-auto mt-16 max-w-md p-8 text-center">
-                  <div className="mx-auto mb-4 flex h-10 w-10 items-center justify-center rounded-full bg-accent-soft text-accent">
-                    <PlusIcon className="h-5 w-5" />
-                  </div>
-                  <h2 className="text-sm font-semibold text-text-strong">{t("app.emptyTitle")}</h2>
-                  <p className="mt-1 text-xs text-muted">{t("app.emptyDescription")}</p>
-                  <button type="button" className="btn btn--primary mt-4" onClick={() => setShowAdd(true)}>
-                    <PlusIcon className="h-3.5 w-3.5" />
-                    {t("app.addSpark")}
-                  </button>
+            <main className={telemetryStale || !connected ? "telemetry-stale" : undefined}>
+              {playgroundMounted ? (
+                <div hidden={activeId !== PLAYGROUND_ID}>
+                  <PlaygroundPage sparks={displaySparks} />
                 </div>
-              )}
+              ) : null}
+              <Fragment key={chartTimeZone}>
+                {activeId === PLAYGROUND_ID ? null : activeId === TOKENS_ID ? (
+                  <TokensPage sparks={displaySparks} onSelectSpark={navigate} />
+                ) : activeId === COST_ID ? (
+                  <CostPage />
+                ) : activeId === API_KEYS_ID ? (
+                  apiKeysEnabled ? <ApiKeysPage /> : null
+                ) : activeId === ENERGY_ID ? (
+                  <EnergyPage sparks={displaySparks} settings={settings} onSelectSpark={navigate} />
+                ) : activeId === TEMPS_ID ? (
+                  <TempsPage sparks={displaySparks} onSelectSpark={navigate} />
+                ) : activeId === ACTIVITY_ID ? (
+                  <ActivityPage sparks={displaySparks} onSelectSpark={navigate} />
+                ) : activeId === STORAGE_ID ? (
+                  <StoragePage sparks={displaySparks} />
+                ) : activeId === SHOWCASE_ID ? (
+                  <ShowcaseView sparks={displaySparks} />
+                ) : activeId === MODELS_ID ? (
+                  <ModelsPage sparks={displaySparks} />
+                ) : activeId === AGENT_ID ? (
+                  <AgentPage />
+                ) : benchType ? (
+                  <BenchPage type={benchType} sparks={displaySparks} benchShareImage={settings?.benchShareImage ?? false} />
+                ) : isOverview ? (
+                  <OverviewPage
+                    sparks={displaySparks}
+                    hideOffline={settings?.autoHideOffline ?? false}
+                    hideWorkers={hideWorkers}
+                    showFleetEnergy={settings?.showFleetEnergy ?? true}
+                    showInferenceActivity={settings?.inferenceActivityEnabled === true}
+                    showFleetExceptions={settings?.showFleetExceptions ?? false}
+                    alertsEnabled={settings?.alertsEnabled ?? false}
+                    serverAlerts={serverAlerts}
+                    showOverviewSearch={settings?.showOverviewSearch ?? false}
+                    showLlmTokenTotals={settings?.showLlmTokenTotals ?? true}
+                    showActivityFeed={settings?.showActivityFeed ?? true}
+                    kpis={{
+                      decode: settings?.showKpiDecode ?? true,
+                      power: settings?.showKpiPower ?? true,
+                      memory: settings?.showKpiMemory ?? true,
+                      tokens: settings?.showKpiTokens ?? true,
+                    }}
+                    showVramBreakdown={settings?.showVramBreakdown ?? true}
+                    temperatureUnit={settings?.temperatureUnit ?? "celsius"}
+                    onSelectSpark={navigate}
+                    onNavigate={navigate}
+                  />
+                ) : displayActive ? (
+                  <SparkPage
+                    spark={displayActive}
+                    fleet={displaySparks}
+                    showVramBreakdown={settings?.showVramBreakdown ?? true}
+                    temperatureUnit={settings?.temperatureUnit ?? "celsius"}
+                    benchShareImage={settings?.benchShareImage ?? false}
+                    metricsHistory={settings?.metricsHistory ?? false}
+                    onEdit={() => setEditId(displayActive.id)}
+                    onNavigate={navigate}
+                    onAddHarness={() => {
+                      setHarnessSparkId(displayActive.id);
+                      setShowHarness(true);
+                    }}
+                  />
+                ) : !fleetLoaded || staleSpark ? null : (
+                  <div className="panel mx-auto mt-16 max-w-md p-8 text-center">
+                    <div className="mx-auto mb-4 flex h-10 w-10 items-center justify-center rounded-full bg-accent-soft text-accent">
+                      <PlusIcon className="h-5 w-5" />
+                    </div>
+                    <h2 className="text-sm font-semibold text-text-strong">{t("app.emptyTitle")}</h2>
+                    <p className="mt-1 text-xs text-muted">{t("app.emptyDescription")}</p>
+                    <button type="button" className="btn btn--primary mt-4" onClick={() => setShowAdd(true)}>
+                      <PlusIcon className="h-3.5 w-3.5" />
+                      {t("app.addSpark")}
+                    </button>
+                  </div>
+                )}
+              </Fragment>
             </main>
           </div>
         </div>

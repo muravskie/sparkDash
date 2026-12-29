@@ -269,7 +269,7 @@ test("playground stream pipes engine SSE and generation-defaults reports live sa
   });
   const upstreamPort = await listen(upstream);
   const app = express();
-  app.use("/api/sparks/:id/playground/stream", express.json({ limit: "8mb" }));
+  app.use("/api/sparks/:id/playground/stream", express.json({ limit: "100mb" }));
   app.use(express.json());
   registerPlaygroundRoutes(app, {
     registry: { getSpark: () => spark },

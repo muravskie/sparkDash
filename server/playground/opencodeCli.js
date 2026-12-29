@@ -64,10 +64,13 @@ function messageText(content) {
   if (typeof content === "string") return content.trim();
   if (!Array.isArray(content)) return "";
   return content.map((part) => {
-    if (typeof part === "string") return part;
-    if (part && typeof part === "object" && typeof part.text === "string") return part.text;
+    if (typeof part === "string") return part.trim();
+    if (!part || typeof part !== "object") return "";
+    if (typeof part.text === "string" && part.text.trim()) return part.text.trim();
+    if (part.type === "image_url") return "[image]";
+    if (part.type === "file") return `[file ${typeof part.file?.filename === "string" ? part.file.filename : ""}]`.trim();
     return "";
-  }).join("").trim();
+  }).filter(Boolean).join("\n\n").trim();
 }
 
 /**

@@ -89,6 +89,29 @@ test("google request puts the model in the path and maps assistant to model", ()
   assert.equal(built.body.tools[0].functionDeclarations[0].name, "weather");
 });
 
+test("image and file parts survive the protocol adapters", () => {
+  const messages = [{
+    role: "user",
+    content: [
+      { type: "text", text: "Describe these" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,aGk=" } },
+      { type: "file", file: { filename: "notes.pdf", file_data: "data:application/pdf;base64,QQ==" } },
+    ],
+  }];
+  const responses = buildGoRequest("muse-spark-1.3-contributor", { messages, max_tokens: 16 });
+  assert.deepEqual(responses.body.input[0].content.map((part) => part.type), ["input_text", "input_image", "input_file"]);
+  assert.equal(responses.body.input[0].content[1].image_url, "data:image/png;base64,aGk=");
+  assert.equal(responses.body.input[0].content[2].filename, "notes.pdf");
+  const anthropic = buildGoRequest("claude-haiku-5-5", { messages, max_tokens: 16 });
+  assert.equal(anthropic.body.messages[0].content[1].type, "image");
+  assert.equal(anthropic.body.messages[0].content[1].source.data, "aGk=");
+  assert.equal(anthropic.body.messages[0].content[2].type, "document");
+  assert.equal(anthropic.body.messages[0].content[2].source.media_type, "application/pdf");
+  const google = buildGoRequest("gemini-4-argon-contributor", { messages, max_tokens: 16 });
+  assert.equal(google.body.contents[0].parts[1].inlineData.mimeType, "image/png");
+  assert.equal(google.body.contents[0].parts[2].inlineData.mimeType, "application/pdf");
+});
+
 test("responses events become chat chunks and ignore encrypted reasoning", () => {
   const translator = createGoTranslator("responses");
   const chunks = [
