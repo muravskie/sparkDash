@@ -217,7 +217,7 @@
     "toolConcurrencyHint": "How many tool-eval scenarios run at once. 4 is the default.",
     "qualityRecorded": "Recorded suite",
     "longRecall": "Long-context recall",
-    "longRecallHelp": "The saved full run recorded long recall at 16k. 32k and up are the larger sizes; the full-sweep preset uses 128k, in line with the top of the prefill sweep.",
+    "longRecallHelp": "The saved full run recorded long recall at 16k. 32k and up are the larger sizes; the full-sweep preset uses 128k, in line with the top of the prefill sweep. Uncheck Long-context recall, or click every selected size off, to skip the recall test.",
     "toolProfile": "Tool Eval profile",
     "run": "Run campaign",
     "stop": "Stop after this benchmark",
@@ -263,6 +263,7 @@
     "stageNow": "running",
     "stageDone": "started",
     "stageWaiting": "waiting",
+    "stageSkipped": "skipped",
     "leftRunning": "{{stage}} did not finish cleanly. It was not cancelled, and the later benchmarks did not start.",
     "contact": "Lost contact ({{message}}). A benchmark that had already started was left running.",
     "stage": {
@@ -316,7 +317,12 @@
       "prefillContext": "Prefill context sizes",
       "qualityProfile": "Quality profile",
       "toolProfile": "Tool Eval profile",
-      "toolConcurrency": "Tool Eval concurrency"
+      "toolConcurrency": "Tool Eval concurrency",
+      "decodeEnabled": "Decode included",
+      "prefillEnabled": "Prefill included",
+      "qualityEnabled": "Quality included",
+      "longRecall": "Long-context recall",
+      "toolEnabled": "Tool Eval included"
     }
   }
 }

@@ -511,6 +511,11 @@
   gap: 10px;
   margin-top: 4px;
 }
+.campaign-config .campaign-section,
+.campaign-config .campaign-category {
+  /* Half the category title size (0.8125rem) above Decode, Prefill, Quality, recall, and Tool Eval. */
+  margin-top: calc(0.8125rem / 2);
+}
 .campaign-section > summary {
   display: flex;
   flex-wrap: wrap;
@@ -518,6 +523,30 @@
   gap: 0.15rem 0;
   cursor: pointer;
   list-style: none;
+}
+.campaign-config .campaign-section > summary,
+.campaign-category__title {
+  align-items: center;
+  gap: 0.4rem;
+}
+.campaign-config .campaign-section > summary input[type="checkbox"],
+.campaign-category__title input[type="checkbox"] {
+  margin: 0;
+  accent-color: var(--color-accent);
+  flex: 0 0 auto;
+}
+.campaign-category {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.campaign-category__title {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+.campaign-section.is-skipped > :not(summary) {
+  opacity: 0.55;
 }
 .campaign-section > summary::-webkit-details-marker {
   display: none;

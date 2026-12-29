@@ -36,6 +36,8 @@ export interface CampaignConfig {
   /** Sent on thinking quality items. Empty means model default. Older campaigns have none. */
   reasoningEffort?: ReasoningEffort;
   decode: {
+    /** Missing on older campaigns means the stage runs. */
+    enabled?: boolean;
     thinking: boolean;
     temperature: number;
     concurrencies: number[];
@@ -43,15 +45,18 @@ export interface CampaignConfig {
     promptTypes: DecodeBenchPromptType[];
     maxTokens: number;
   };
-  prefill: { contextSizes: number[] };
+  prefill: { enabled?: boolean; contextSizes: number[] };
   quality: {
+    enabled?: boolean;
     profile: QualityCampaignProfile;
     /** Set for a recorded run whose categories are not one of the two campaign profiles. */
     categories?: QualityCategory[];
+    /** Missing means recall follows the selected sizes. False skips the recall test. */
+    longRecall?: boolean;
     longSizes?: number[];
     longItems?: number;
   };
-  toolEval: { template: ToolEvalTemplate; concurrency?: number };
+  toolEval: { enabled?: boolean; template: ToolEvalTemplate; concurrency?: number };
 }
 
 export interface CampaignLevel {
@@ -150,6 +155,7 @@ export function fullSweepConfig(): CampaignConfig {
     preset: "full",
     reasoningEffort: "",
     decode: {
+      enabled: true,
       thinking: true,
       temperature: 0.7,
       concurrencies: [...CAMPAIGN_CONCURRENCIES],
@@ -157,9 +163,9 @@ export function fullSweepConfig(): CampaignConfig {
       promptTypes: [...CAMPAIGN_PROMPT_TYPES],
       maxTokens: 400,
     },
-    prefill: { contextSizes: [...CAMPAIGN_PREFILL_FULL] },
-    quality: { profile: "full", longSizes: [131072], longItems: QUALITY_DEFAULT_LONG_ITEMS },
-    toolEval: { template: "regular-hard", concurrency: 4 },
+    prefill: { enabled: true, contextSizes: [...CAMPAIGN_PREFILL_FULL] },
+    quality: { enabled: true, profile: "full", longRecall: true, longSizes: [131072], longItems: QUALITY_DEFAULT_LONG_ITEMS },
+    toolEval: { enabled: true, template: "regular-hard", concurrency: 4 },
   };
 }
 
@@ -169,6 +175,7 @@ export function sprintConfig(): CampaignConfig {
     preset: "sprint",
     reasoningEffort: "",
     decode: {
+      enabled: true,
       thinking: true,
       temperature: 0.7,
       concurrencies: [1, 4, 8, 12],
@@ -176,9 +183,9 @@ export function sprintConfig(): CampaignConfig {
       promptTypes: ["prose", "code", "json"],
       maxTokens: 400,
     },
-    prefill: { contextSizes: [...CAMPAIGN_PREFILL_SIZES] },
-    quality: { profile: "sprint", longSizes: [262144], longItems: QUALITY_DEFAULT_LONG_ITEMS },
-    toolEval: { template: "regular-hard", concurrency: 4 },
+    prefill: { enabled: true, contextSizes: [...CAMPAIGN_PREFILL_SIZES] },
+    quality: { enabled: true, profile: "sprint", longRecall: true, longSizes: [262144], longItems: QUALITY_DEFAULT_LONG_ITEMS },
+    toolEval: { enabled: true, template: "regular-hard", concurrency: 4 },
   };
 }
 
@@ -188,13 +195,44 @@ export function asCustom(config: CampaignConfig): CampaignConfig {
 }
 
 function qualityStamp(quality: CampaignConfig["quality"]): string {
+  if (quality.enabled === false) return "off";
   if (quality.profile === "default") return "default";
   return JSON.stringify({
     profile: quality.profile,
     categories: quality.categories ?? null,
-    longSizes: sortedUnique(quality.longSizes ?? (quality.profile === "default-16k" ? [CAMPAIGN_LONG_RECALL_TOKENS] : [])),
+    longRecall: campaignLongRecallOn(quality),
+    longSizes: campaignLongSizes(quality),
     longItems: quality.longItems ?? null,
   });
+}
+
+/** Older campaigns omit the flag, and those stages still run. */
+export function campaignPartOn(flag: boolean | undefined): boolean {
+  return flag !== false;
+}
+
+export function campaignStageOn(config: CampaignConfig, stage: CampaignStage): boolean {
+  if (stage === "decode") return campaignPartOn(config.decode.enabled);
+  if (stage === "prefill") return campaignPartOn(config.prefill.enabled);
+  if (stage === "quality") return campaignPartOn(config.quality.enabled);
+  return campaignPartOn(config.toolEval.enabled);
+}
+
+export function campaignHasStage(config: CampaignConfig): boolean {
+  return CAMPAIGN_STAGES.some((stage) => campaignStageOn(config, stage));
+}
+
+/** Recall runs only when Quality is on, the recall box is checked, and at least one size is selected. */
+export function campaignLongRecallOn(quality: CampaignConfig["quality"]): boolean {
+  return campaignPartOn(quality.enabled) && quality.profile !== "default" && quality.longRecall !== false && campaignLongSizes(quality).length > 0;
+}
+
+/** Default recall sizes for a quality profile, used when the recall box is turned back on. */
+export function campaignDefaultLongSizes(profile: QualityCampaignProfile): number[] {
+  if (profile === "default") return [];
+  if (profile === "default-16k") return [CAMPAIGN_LONG_RECALL_TOKENS];
+  if (profile === "sprint") return [262144];
+  return [131072];
 }
 
 export function qualityCategories(profile: QualityCampaignProfile): QualityCategory[] {
@@ -202,6 +240,33 @@ export function qualityCategories(profile: QualityCampaignProfile): QualityCateg
   if (profile === "sprint") return [...SPRINT_CATEGORIES] as QualityCategory[];
   const base = [...QUALITY_DEFAULT_CATEGORIES] as QualityCategory[];
   return profile === "default-16k" ? [...base, "long"] : base;
+}
+
+/** Sizes the campaign will actually run. An empty list skips long-context recall. */
+export function campaignLongSizes(quality: CampaignConfig["quality"]): number[] {
+  if (quality.enabled === false || quality.longRecall === false) return [];
+  if (quality.profile === "default") return [];
+  if (Array.isArray(quality.longSizes)) return sortedUnique(quality.longSizes);
+  if (quality.profile === "default-16k") return [CAMPAIGN_LONG_RECALL_TOKENS];
+  if (quality.profile === "sprint") return [262144];
+  return [131072];
+}
+
+/** Quality request for this campaign: drop recall when no size is selected. */
+export function campaignQualityRun(quality: CampaignConfig["quality"]): {
+  categories: QualityCategory[];
+  longSizes: number[];
+  suite: "" | "sprint";
+} {
+  const suite = quality.profile === "sprint" ? "sprint" : "";
+  const categories = quality.profile === "recorded" && quality.categories?.length
+    ? [...quality.categories]
+    : qualityCategories(quality.profile);
+  const longSizes = campaignLongSizes(quality);
+  if (!longSizes.length) {
+    return { categories: categories.filter((category) => category !== "long"), longSizes: [], suite };
+  }
+  return { categories, longSizes, suite };
 }
 
 export function toolEvalOptions(template: ToolEvalTemplate, concurrency = 1): ToolEvalOptions {
@@ -217,17 +282,17 @@ export function toolEvalOptions(template: ToolEvalTemplate, concurrency = 1): To
 export function campaignSignature(config: CampaignConfig): string {
   return JSON.stringify({
     reasoningEffort: config.reasoningEffort || "",
-    decode: {
+    decode: campaignStageOn(config, "decode") ? {
       thinking: config.decode.thinking,
       temperature: config.decode.temperature,
       concurrencies: sortedUnique(config.decode.concurrencies),
       contextTokens: config.decode.contextTokens,
       promptTypes: orderedTypes(config.decode.promptTypes),
       maxTokens: config.decode.maxTokens,
-    },
-    prefill: { contextSizes: sortedUnique(config.prefill.contextSizes) },
-    quality: qualityStamp(config.quality),
-    toolEval: { template: config.toolEval.template, concurrency: toolEvalConcurrency(config.toolEval) },
+    } : null,
+    prefill: campaignStageOn(config, "prefill") ? { contextSizes: sortedUnique(config.prefill.contextSizes) } : null,
+    quality: campaignStageOn(config, "quality") ? qualityStamp(config.quality) : null,
+    toolEval: campaignStageOn(config, "tool-eval") ? { template: config.toolEval.template, concurrency: toolEvalConcurrency(config.toolEval) } : null,
   });
 }
 
@@ -242,21 +307,37 @@ export type CampaignDiffField =
   | "prefill.context"
   | "quality.profile"
   | "toolEval.template"
-  | "toolEval.concurrency";
+  | "toolEval.concurrency"
+  | "decode.enabled"
+  | "prefill.enabled"
+  | "quality.enabled"
+  | "quality.longRecall"
+  | "toolEval.enabled";
 
 export function campaignDiffs(a: CampaignConfig, b: CampaignConfig): CampaignDiffField[] {
   const out: CampaignDiffField[] = [];
   if ((a.reasoningEffort || "") !== (b.reasoningEffort || "")) out.push("reasoningEffort");
-  if (a.decode.thinking !== b.decode.thinking) out.push("decode.thinking");
-  if (a.decode.temperature !== b.decode.temperature) out.push("decode.temperature");
-  if (sortedUnique(a.decode.concurrencies).join() !== sortedUnique(b.decode.concurrencies).join()) out.push("decode.concurrencies");
-  if (a.decode.contextTokens !== b.decode.contextTokens) out.push("decode.context");
-  if (orderedTypes(a.decode.promptTypes).join() !== orderedTypes(b.decode.promptTypes).join()) out.push("decode.promptTypes");
-  if (a.decode.maxTokens !== b.decode.maxTokens) out.push("decode.maxTokens");
-  if (sortedUnique(a.prefill.contextSizes).join() !== sortedUnique(b.prefill.contextSizes).join()) out.push("prefill.context");
-  if (qualityStamp(a.quality) !== qualityStamp(b.quality)) out.push("quality.profile");
-  if (a.toolEval.template !== b.toolEval.template) out.push("toolEval.template");
-  if (toolEvalConcurrency(a.toolEval) !== toolEvalConcurrency(b.toolEval)) out.push("toolEval.concurrency");
+  if (campaignStageOn(a, "decode") !== campaignStageOn(b, "decode")) out.push("decode.enabled");
+  else if (campaignStageOn(a, "decode")) {
+    if (a.decode.thinking !== b.decode.thinking) out.push("decode.thinking");
+    if (a.decode.temperature !== b.decode.temperature) out.push("decode.temperature");
+    if (sortedUnique(a.decode.concurrencies).join() !== sortedUnique(b.decode.concurrencies).join()) out.push("decode.concurrencies");
+    if (a.decode.contextTokens !== b.decode.contextTokens) out.push("decode.context");
+    if (orderedTypes(a.decode.promptTypes).join() !== orderedTypes(b.decode.promptTypes).join()) out.push("decode.promptTypes");
+    if (a.decode.maxTokens !== b.decode.maxTokens) out.push("decode.maxTokens");
+  }
+  if (campaignStageOn(a, "prefill") !== campaignStageOn(b, "prefill")) out.push("prefill.enabled");
+  else if (campaignStageOn(a, "prefill") && sortedUnique(a.prefill.contextSizes).join() !== sortedUnique(b.prefill.contextSizes).join()) out.push("prefill.context");
+  if (campaignStageOn(a, "quality") !== campaignStageOn(b, "quality")) out.push("quality.enabled");
+  else if (campaignStageOn(a, "quality")) {
+    if (a.quality.profile === b.quality.profile && campaignLongRecallOn(a.quality) !== campaignLongRecallOn(b.quality)) out.push("quality.longRecall");
+    if (qualityStamp(a.quality) !== qualityStamp(b.quality)) out.push("quality.profile");
+  }
+  if (campaignStageOn(a, "tool-eval") !== campaignStageOn(b, "tool-eval")) out.push("toolEval.enabled");
+  else if (campaignStageOn(a, "tool-eval")) {
+    if (a.toolEval.template !== b.toolEval.template) out.push("toolEval.template");
+    if (toolEvalConcurrency(a.toolEval) !== toolEvalConcurrency(b.toolEval)) out.push("toolEval.concurrency");
+  }
   return out;
 }
 

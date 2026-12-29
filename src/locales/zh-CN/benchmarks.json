@@ -217,7 +217,7 @@
     "toolConcurrencyHint": "同时运行的工具评测场景数。默认是 4。",
     "qualityRecorded": "已记录的套件",
     "longRecall": "长上下文回忆",
-    "longRecallHelp": "已保存的完整运行记录的长上下文回忆是 16k。32k 及以上是更大的长度；完整扫描预设使用 128k，与预填充扫描的上限一致。",
+    "longRecallHelp": "已保存的完整运行记录的长上下文回忆是 16k。32k 及以上是更大的长度；完整扫描预设使用 128k，与预填充扫描的上限一致。取消勾选“长上下文回忆”，或把已选长度全部点掉，就会跳过回忆测试。",
     "toolProfile": "工具评测配置",
     "run": "运行组合评测",
     "stop": "本项基准结束后停止",
@@ -263,6 +263,7 @@
     "stageNow": "进行中",
     "stageDone": "已启动",
     "stageWaiting": "等待",
+    "stageSkipped": "已跳过",
     "leftRunning": "{{stage}}没有正常结束。它没有被取消，后面的基准也没有启动。",
     "contact": "失去联系（{{message}}）。已经启动的基准测试仍在运行。",
     "stage": {
@@ -316,7 +317,12 @@
       "prefillContext": "预填充上下文长度",
       "qualityProfile": "质量配置",
       "toolProfile": "工具评测配置",
-      "toolConcurrency": "工具评测并发"
+      "toolConcurrency": "工具评测并发",
+      "decodeEnabled": "包含解码",
+      "prefillEnabled": "包含预填充",
+      "qualityEnabled": "包含质量",
+      "longRecall": "长上下文回忆",
+      "toolEnabled": "包含工具评测"
     }
   }
 }

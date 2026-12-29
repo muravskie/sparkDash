@@ -6,6 +6,8 @@ import {
   headlinesFromJobs,
   normalizeCampaignLabel,
   normalizeReasoningEffort,
+  campaignQualityRun,
+  campaignStageOn,
   qualityCategories,
   type CampaignConfig,
   type CampaignRun,
@@ -171,13 +173,11 @@ function prefillMatches(job: PrefillBenchJob, run: CampaignRun, names: Set<strin
 }
 
 function wantedCategories(quality: CampaignConfig["quality"]): string[] {
-  if (quality.profile === "recorded") return [...(quality.categories ?? [])];
-  return qualityCategories(quality.profile);
+  return campaignQualityRun(quality).categories;
 }
 
 function wantedLong(quality: CampaignConfig["quality"]): number[] {
-  if (quality.longSizes) return [...quality.longSizes];
-  return quality.profile === "default-16k" ? [16384] : [];
+  return campaignQualityRun(quality).longSizes;
 }
 
 function qualityMatches(job: QualityBenchJob, run: CampaignRun, names: Set<string>): boolean {
@@ -225,7 +225,7 @@ export function backfillCampaigns(runs: readonly CampaignRun[], sources: AdoptSo
     const headlines = { ...run.headlines };
     let dirty = false;
     const names = modelNames(run, sources);
-    if (!jobs.decode) {
+    if (!jobs.decode && campaignStageOn(run.config, "decode")) {
       const job = sources.decode
         .filter((item) => !claimed.has(item.benchId) && decodeMatches(item, run, names))
         .sort((a, b) => Math.abs(a.startedAt - run.startedAt) - Math.abs(b.startedAt - run.startedAt))[0];
@@ -238,7 +238,7 @@ export function backfillCampaigns(runs: readonly CampaignRun[], sources: AdoptSo
         dirty = true;
       }
     }
-    if (!jobs.prefill) {
+    if (!jobs.prefill && campaignStageOn(run.config, "prefill")) {
       const job = sources.prefill
         .filter((item) => !claimed.has(item.benchId) && prefillMatches(item, run, names))
         .sort((a, b) => Math.abs(a.startedAt - run.startedAt) - Math.abs(b.startedAt - run.startedAt))[0];
@@ -251,7 +251,7 @@ export function backfillCampaigns(runs: readonly CampaignRun[], sources: AdoptSo
         dirty = true;
       }
     }
-    if (!jobs.quality) {
+    if (!jobs.quality && campaignStageOn(run.config, "quality")) {
       const job = sources.quality
         .filter((item) => !claimed.has(item.benchId) && qualityMatches(item, run, names))
         .sort((a, b) => Math.abs(a.startedAt - run.startedAt) - Math.abs(b.startedAt - run.startedAt))[0];
@@ -262,7 +262,7 @@ export function backfillCampaigns(runs: readonly CampaignRun[], sources: AdoptSo
         dirty = true;
       }
     }
-    if (!jobs.toolEval) {
+    if (!jobs.toolEval && campaignStageOn(run.config, "tool-eval")) {
       const tool = sources.tool
         .filter((item) => item.status === "completed" && item.type === "tool-eval" && item.sparkId === run.sparkId && item.port === run.port)
         .filter((item) => !claimed.has(item.id) && item.startedAt >= run.startedAt)

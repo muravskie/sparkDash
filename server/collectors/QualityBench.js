@@ -123,8 +123,11 @@ export function normalizeQualityOptions(raw = {}) {
   const noiseFloor = r.noiseFloor === true || r.noiseFloor === "true" || r.noiseFloor === 1;
   const suite = r.suite === "sprint" ? "sprint" : "";
   if (suite === "sprint") {
-    categories.splice(0, categories.length, ...SPRINT_CATEGORIES);
-    if (!longSizes.length) longSizes = [262144];
+    // An explicit empty longSizes list skips recall. Omitting the field keeps the 256k default.
+    const skipLong = Array.isArray(r.longSizes) && r.longSizes.length === 0;
+    categories.splice(0, categories.length, ...(skipLong ? SPRINT_CATEGORIES.filter((category) => category !== "long") : SPRINT_CATEGORIES));
+    if (skipLong) longSizes = [];
+    else if (!longSizes.length) longSizes = [262144];
   }
   return {
     categories,

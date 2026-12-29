@@ -513,6 +513,10 @@ test("normalizeQualityOptions clamps and defaults", () => {
   const sprint = normalizeQualityOptions({ suite: "sprint", categories: ["qa"] });
   assert.deepEqual(sprint.categories, SPRINT_CATEGORIES);
   assert.deepEqual(sprint.longSizes, [262144]);
+  const sprintNoLong = normalizeQualityOptions({ suite: "sprint", categories: ["qa"], longSizes: [] });
+  assert.equal(sprintNoLong.categories.includes("long"), false);
+  assert.deepEqual(sprintNoLong.longSizes, []);
+  assert.equal(sprintNoLong.suite, "sprint");
   assert.equal(sprint.hardSliceIds.length, SPRINT_HARD_IDS.length);
   const items = generateSuite({ categories: SPRINT_CATEGORIES, longSizes: [262144], longItems: 3 });
   const ids = new Set(items.map((item) => item.id));

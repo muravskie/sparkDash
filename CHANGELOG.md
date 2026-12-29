@@ -36,6 +36,8 @@ Format: version sections are listed newest first.
 - **Tool Eval names the probed engine on the run and the share card.** When the result has a backend but no version, the server probes the served port and the card chip uses that engine name.
 
 ### Changed
+- **Campaign categories have include checkboxes.** Decode, Prefill, Quality, Long-context recall, and Tool Eval can each be left out of a run. Unchecked Long-context recall, or no selected recall size, skips the recall test. Those category titles also sit a little lower, by half the title font size.
+- **Campaign long-context recall sizes can be turned off.** Clicking a selected size clears it. With none selected, the campaign skips the recall test.
 - **Decode and Prefill comparisons stay on the result rows.** A second bar shows the other run, and a red asterisk names temperature, thinking, or effort differences instead of refusing the pair.
 
 ## [2.91.0] — 2026-11-22

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   campaignDiffs,
   campaignEngine,
+  campaignQualityRun,
+  campaignStageOn,
   campaignOrder,
   campaignSectionOpen,
   campaignTitle,
@@ -96,10 +98,11 @@ describe("campaign config", () => {
     expect(config.decode).toMatchObject({ thinking: true, temperature: 0.7, contextTokens: 16384, maxTokens: 400 });
     expect(config.decode.concurrencies).toEqual([1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32]);
     expect(config.prefill.contextSizes).toEqual([1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072]);
-    expect(config.quality).toMatchObject({ profile: "full", longSizes: [131072] });
+    expect(config.quality).toMatchObject({ enabled: true, profile: "full", longRecall: true, longSizes: [131072] });
+    expect(campaignStageOn(config, "decode")).toBe(true);
     expect(qualityCategories("full")).toEqual(expect.arrayContaining(["long", "math500", "tokenizer", "fidelity", "divergence"]));
     expect(qualityCategories("default")).not.toContain("long");
-    expect(config.toolEval).toEqual({ template: "regular-hard", concurrency: 4 });
+    expect(config.toolEval).toEqual({ enabled: true, template: "regular-hard", concurrency: 4 });
     expect(toolEvalOptions("regular-hard")).toEqual({ hardmode: true, seed: 42 });
     expect(toolEvalOptions("regular-hard", 4)).toEqual({ hardmode: true, seed: 42, parallel: 4 });
     const sprint = sprintConfig();
@@ -108,12 +111,29 @@ describe("campaign config", () => {
     expect(sprint.decode.contextTokens).toBe(0);
     expect(sprint.decode.promptTypes).toEqual(["prose", "code", "json"]);
     expect(sprint.prefill.contextSizes).toEqual([1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144]);
-    expect(sprint.quality).toMatchObject({ profile: "sprint", longSizes: [262144] });
-    expect(sprint.toolEval).toEqual({ template: "regular-hard", concurrency: 4 });
+    expect(sprint.quality).toMatchObject({ enabled: true, profile: "sprint", longRecall: true, longSizes: [262144] });
+    expect(sprint.toolEval).toEqual({ enabled: true, template: "regular-hard", concurrency: 4 });
     expect(campaignDiffs(config, sprint).sort()).toEqual(["decode.concurrencies", "decode.context", "decode.promptTypes", "prefill.context", "quality.profile"].sort());
     expect(toolEvalOptions("regular")).toEqual({ seed: 42 });
     expect(toolEvalOptions("short")).toEqual({ short: true, seed: 42 });
     expect(toolEvalOptions("hard")).toEqual({ "hardmode-only": true, seed: 42 });
+  });
+
+  it("skips long-context recall when no size is selected", () => {
+    const skipped = campaignQualityRun({ profile: "full", longSizes: [], longItems: 3 });
+    expect(skipped.categories).not.toContain("long");
+    expect(skipped.longSizes).toEqual([]);
+    expect(skipped.suite).toBe("");
+    const sprint = campaignQualityRun({ profile: "sprint", longSizes: [], longItems: 3 });
+    expect(sprint.categories).not.toContain("long");
+    expect(sprint.suite).toBe("sprint");
+    expect(campaignQualityRun({ profile: "full", longSizes: [131072] }).categories).toContain("long");
+    const cleared = { ...fullSweepConfig(), quality: { profile: "full" as const, longSizes: [], longItems: 3 } };
+    expect(campaignDiffs(fullSweepConfig(), cleared)).toEqual(["quality.longRecall", "quality.profile"]);
+    expect(campaignsComparable(fullSweepConfig(), cleared)).toBe(false);
+    const noRecall = campaignQualityRun({ profile: "full", longRecall: false, longSizes: [131072], longItems: 3 });
+    expect(noRecall.categories).not.toContain("long");
+    expect(noRecall.longSizes).toEqual([]);
   });
 
   it("formats section times in hours when a stage runs long", () => {
@@ -223,6 +243,27 @@ describe("campaign runner", () => {
     expect(done.status).toBe("completed");
     expect(done.jobs.toolEval).toBeUndefined();
     expect(done.provider).toBe("openrouter");
+  });
+
+  it("skips a stage whose checkbox is off", async () => {
+    const skipped = createCampaign({
+      sparkId: "s",
+      port: 8000,
+      modelId: "m",
+      config: { ...fullSweepConfig(), decode: { ...fullSweepConfig().decode, enabled: false } },
+      now: 3,
+    });
+    const order: string[] = [];
+    const done = await runCampaign(skipped, client({
+      startDecode: async () => { order.push("decode"); return "d1"; },
+      startPrefill: async () => { order.push("prefill"); return "p1"; },
+      startQuality: async () => { order.push("quality"); return "q1"; },
+      startToolEval: async () => { order.push("tool-eval"); return "t1"; },
+    }), { sleep: async () => {}, isStopped: () => false, onUpdate: () => {} });
+    expect(order).toEqual(["prefill", "quality", "tool-eval"]);
+    expect(done.status).toBe("completed");
+    expect(done.jobs.decode).toBeUndefined();
+    expect(done.jobs).toEqual({ prefill: "p1", quality: "q1", toolEval: "t1" });
   });
 
   it("runs the four benchmarks in order and keeps their ids", async () => {

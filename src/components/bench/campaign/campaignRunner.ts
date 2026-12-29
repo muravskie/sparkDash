@@ -1,5 +1,5 @@
 import type { CampaignRun, CampaignStage } from "./campaign";
-import { CAMPAIGN_STAGES, headlinesFromJobs } from "./campaign";
+import { CAMPAIGN_STAGES, campaignStageOn, headlinesFromJobs } from "./campaign";
 
 export type BusyBench = "decode" | "prefill" | "quality" | "tool-eval" | "install";
 
@@ -70,6 +70,7 @@ export async function runCampaign(
   const jobs: Parameters<typeof headlinesFromJobs>[0] = {};
 
   for (const stage of CAMPAIGN_STAGES) {
+    if (!campaignStageOn(run.config, stage)) continue;
     if (stage === "tool-eval" && run.provider) continue;
     if (hooks.isStopped()) return finish("stopped", null, headlinesFromJobs(jobs));
     const key = JOB_KEY[stage];

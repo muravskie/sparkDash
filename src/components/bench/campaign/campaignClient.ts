@@ -17,8 +17,7 @@ import { formatLlmBaseUrl } from "../../../shared/llmTarget.js";
 import {
   CAMPAIGN_QUALITY_CONCURRENCY,
   QUALITY_DEFAULT_LONG_ITEMS,
-  CAMPAIGN_LONG_RECALL_TOKENS,
-  qualityCategories,
+  campaignQualityRun,
   toolEvalConcurrency,
   toolEvalOptions,
   type CampaignRun,
@@ -82,26 +81,23 @@ export function campaignClient(): CampaignClient {
     },
     async startQuality(run) {
       const quality = run.config.quality;
-      const categories = quality.profile === "recorded" && quality.categories?.length
-        ? quality.categories
-        : qualityCategories(quality.profile);
-      const wantsLong = quality.profile !== "default" && categories.includes("long");
+      const qualityRun = campaignQualityRun(quality);
       const job = await startQualityBench(run.sparkId, {
         port: run.port,
         modelId: run.modelId,
-        categories,
+        categories: qualityRun.categories,
         concurrency: CAMPAIGN_QUALITY_CONCURRENCY,
-        ...(quality.profile === "sprint" ? { suite: "sprint" } : {}),
+        ...(qualityRun.suite === "sprint" ? { suite: "sprint" as const } : {}),
         label: run.label || "campaign",
         ...(run.config.reasoningEffort ? { reasoningEffort: run.config.reasoningEffort } : {}),
-        ...(wantsLong
+        ...(qualityRun.longSizes.length
           ? {
-              longSizes: quality.longSizes?.length
-                ? quality.longSizes
-                : [quality.profile === "default-16k" ? CAMPAIGN_LONG_RECALL_TOKENS : 131072],
+              longSizes: qualityRun.longSizes,
               longItems: quality.longItems ?? QUALITY_DEFAULT_LONG_ITEMS,
             }
-          : {}),
+          : qualityRun.suite === "sprint"
+            ? { longSizes: [] }
+            : {}),
         ...endpoint(run),
       });
       return job.benchId;

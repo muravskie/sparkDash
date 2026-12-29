@@ -13,9 +13,14 @@ import {
   CAMPAIGN_PROMPT_TYPES,
   CAMPAIGN_STAGES,
   asCustom,
+  campaignDefaultLongSizes,
   campaignDiffs,
   campaignEngine,
+  campaignHasStage,
+  campaignLongRecallOn,
   campaignOrder,
+  campaignPartOn,
+  campaignStageOn,
   campaignTitle,
   campaignsComparable,
   createCampaign,
@@ -205,7 +210,8 @@ function CampaignBody({ target }: { target: BenchTargetProps }) {
           </div>
           <p className="bench-sheet__hint">{config.preset === "sprint" ? t("campaign.sprintHelp") : config.preset === "custom" ? t("campaign.custom") : t("campaign.fullSweepHelp")}</p>
 
-          <ConfigSection id="config-decode" label={t("campaign.stage.decode")}>
+          <ConfigSection id="config-decode" label={t("campaign.stage.decode")} checked={campaignPartOn(config.decode.enabled)}
+            onChecked={(enabled) => edit({ ...config, decode: { ...config.decode, enabled } })}>
           <div className="campaign-think">
             <label className="qrun__check">
               <input type="checkbox" checked={config.decode.thinking} onChange={(e) => edit({ ...config, decode: { ...config.decode, thinking: e.target.checked } })} />
@@ -259,22 +265,26 @@ function CampaignBody({ target }: { target: BenchTargetProps }) {
           </div>
 
           </ConfigSection>
-          <ConfigSection id="config-prefill" label={t("campaign.stage.prefill")}>
+          <ConfigSection id="config-prefill" label={t("campaign.stage.prefill")} checked={campaignPartOn(config.prefill.enabled)}
+            onChecked={(enabled) => edit({ ...config, prefill: { ...config.prefill, enabled } })}>
           <div className="bench-conc-grid" role="group" aria-label={t("campaign.prefillSizes")}>
             {CAMPAIGN_PREFILL_SIZES.map((n) => (
               <button key={n} type="button" className={`bench-conc-btn${config.prefill.contextSizes.includes(n) ? " is-on" : ""}`} aria-pressed={config.prefill.contextSizes.includes(n)}
-                onClick={() => edit({ ...config, prefill: { contextSizes: toggleNumber(config.prefill.contextSizes, n) } })}>{formatContextSize(n)}</button>
+                onClick={() => edit({ ...config, prefill: { ...config.prefill, contextSizes: toggleNumber(config.prefill.contextSizes, n) } })}>{formatContextSize(n)}</button>
             ))}
           </div>
 
           </ConfigSection>
-          <ConfigSection id="config-quality" label={t("campaign.stage.quality")}>
+          <ConfigSection id="config-quality" label={t("campaign.stage.quality")} checked={campaignPartOn(config.quality.enabled)}
+            onChecked={(enabled) => edit({ ...config, quality: { ...config.quality, enabled } })}>
           <label className="bp-field">
             <span className="eyebrow">{t("campaign.qualityProfile")}</span>
             <select className="bench-input" value={config.quality.profile === "default" ? "default" : config.quality.profile === "sprint" ? "sprint" : "full"} onChange={(e) => {
-              if (e.target.value === "default") edit({ ...config, quality: { profile: "default" } });
-              else if (e.target.value === "sprint") edit({ ...config, quality: { profile: "sprint", longSizes: [262144], longItems: config.quality.longItems ?? 3 } });
-              else edit({ ...config, quality: { profile: "full", longSizes: config.quality.longSizes?.length ? config.quality.longSizes : [131072], longItems: config.quality.longItems ?? 3 } });
+              const enabled = config.quality.enabled;
+              const longRecall = config.quality.longRecall;
+              if (e.target.value === "default") edit({ ...config, quality: { enabled, profile: "default" } });
+              else if (e.target.value === "sprint") edit({ ...config, quality: { enabled, profile: "sprint", longRecall: longRecall !== false, longSizes: [262144], longItems: config.quality.longItems ?? 3 } });
+              else edit({ ...config, quality: { enabled, profile: "full", longRecall: longRecall !== false, longSizes: Array.isArray(config.quality.longSizes) ? config.quality.longSizes : [131072], longItems: config.quality.longItems ?? 3 } });
             }}>
               <option value="full">{t("campaign.qualityFull")}</option>
               <option value="sprint">{t("campaign.qualitySprint")}</option>
@@ -283,26 +293,42 @@ function CampaignBody({ target }: { target: BenchTargetProps }) {
           </label>
           <p className="bench-sheet__hint">{config.quality.profile === "sprint" ? t("campaign.qualitySprintHelp") : config.quality.profile === "default" ? t("campaign.qualityDefaultHelp") : t("campaign.qualityFullHelp")}</p>
           {config.quality.profile !== "default" ? (
-            <>
-              <p className="eyebrow">{t("campaign.longRecall")}</p>
+            <div className="campaign-category">
+              <label className="campaign-category__title">
+                <input type="checkbox" checked={campaignLongRecallOn(config.quality)} disabled={!campaignPartOn(config.quality.enabled)}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    const kept = Array.isArray(config.quality.longSizes) ? config.quality.longSizes : [];
+                    const longSizes = on ? (kept.length ? kept : campaignDefaultLongSizes(config.quality.profile)) : kept;
+                    edit({ ...config, quality: { ...config.quality, profile: config.quality.profile === "sprint" ? "sprint" : "full", longRecall: on, longSizes, longItems: config.quality.longItems ?? 3 } });
+                  }} />
+                <span className="bench-sheet__section-title">{t("campaign.longRecall")}</span>
+              </label>
               <div className="bench-conc-grid" role="group" aria-label={t("campaign.longRecall")}>
                 {CAMPAIGN_LONG_SIZES.map((n) => {
-                  const on = (config.quality.longSizes ?? []).length === 1 && config.quality.longSizes?.[0] === n;
+                  const on = campaignLongRecallOn(config.quality) && (config.quality.longSizes ?? []).includes(n);
                   return (
                     <button key={n} type="button" className={`bench-conc-btn${on ? " is-on" : ""}`} aria-pressed={on}
-                      onClick={() => edit({ ...config, quality: { ...config.quality, profile: config.quality.profile === "sprint" ? "sprint" : "full", longSizes: [n], longItems: config.quality.longItems ?? 3 } })}>{formatContextSize(n)}</button>
+                      disabled={!campaignPartOn(config.quality.enabled)}
+                      onClick={() => {
+                        const current = campaignLongRecallOn(config.quality) ? (config.quality.longSizes ?? []) : [];
+                        const longSizes = current.includes(n) ? current.filter((size) => size !== n) : [...current, n].sort((a, b) => a - b);
+                        edit({ ...config, quality: { ...config.quality, profile: config.quality.profile === "sprint" ? "sprint" : "full", longRecall: longSizes.length > 0, longSizes, longItems: config.quality.longItems ?? 3 } });
+                      }}>{formatContextSize(n)}</button>
                   );
                 })}
               </div>
               <p className="bench-sheet__hint">{t("campaign.longRecallHelp")}</p>
-            </>
+            </div>
           ) : null}
 
           </ConfigSection>
-          <ConfigSection id="config-tool-eval" label={t("campaign.stage.tool-eval")}>
+          <ConfigSection id="config-tool-eval" label={t("campaign.stage.tool-eval")} checked={campaignPartOn(config.toolEval.enabled) && !target.provider}
+            disabled={Boolean(target.provider)}
+            onChecked={(enabled) => edit({ ...config, toolEval: { ...config.toolEval, enabled } })}>
           <label className="bp-field">
             <span className="eyebrow">{t("campaign.toolProfile")}</span>
-            <select className="bench-input" value={config.toolEval.template} onChange={(e) => edit({ ...config, toolEval: { template: e.target.value as ToolEvalTemplate } })}>
+            <select className="bench-input" value={config.toolEval.template} onChange={(e) => edit({ ...config, toolEval: { ...config.toolEval, template: e.target.value as ToolEvalTemplate } })}>
               {TOOL_TEMPLATES.map((id) => <option key={id} value={id}>{toolLabel(t, id)}</option>)}
             </select>
           </label>
@@ -365,15 +391,27 @@ function CampaignBody({ target }: { target: BenchTargetProps }) {
   );
 }
 
-function ConfigSection({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+function ConfigSection({ id, label, checked, disabled, onChecked, children }: {
+  id: string;
+  label: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChecked: (checked: boolean) => void;
+  children: ReactNode;
+}) {
   const [open, setOpen] = useState(() => campaignSectionOpen(id));
   return (
-    <details className="campaign-section" open={open} onToggle={(event) => {
+    <details className={`campaign-section${checked ? "" : " is-skipped"}`} open={open} onToggle={(event) => {
       const next = (event.currentTarget as HTMLDetailsElement).open;
       setOpen(next);
       rememberCampaignSection(id, next);
     }}>
-      <summary className="campaign-section__summary"><span className="bench-sheet__section-title">{label}</span></summary>
+      <summary className="campaign-section__summary">
+        <input type="checkbox" checked={checked} disabled={disabled} aria-label={label}
+          onClick={(event) => event.stopPropagation()}
+          onChange={(event) => onChecked(event.target.checked)} />
+        <span className="bench-sheet__section-title">{label}</span>
+      </summary>
       {children}
     </details>
   );
@@ -408,13 +446,17 @@ function toolHelp(t: (key: string) => string, template: ToolEvalTemplate): strin
 }
 
 function configValid(config: CampaignConfig): boolean {
-  const temp = config.decode.temperature;
-  const tokens = config.decode.maxTokens;
-  return config.decode.concurrencies.length > 0
-    && config.decode.promptTypes.length > 0
-    && config.prefill.contextSizes.length > 0
-    && Number.isFinite(temp) && temp >= 0 && temp <= 2
-    && Number.isInteger(tokens) && tokens >= 64 && tokens <= 2048;
+  if (!campaignHasStage(config)) return false;
+  if (campaignStageOn(config, "decode")) {
+    const temp = config.decode.temperature;
+    const tokens = config.decode.maxTokens;
+    if (!(config.decode.concurrencies.length > 0
+      && config.decode.promptTypes.length > 0
+      && Number.isFinite(temp) && temp >= 0 && temp <= 2
+      && Number.isInteger(tokens) && tokens >= 64 && tokens <= 2048)) return false;
+  }
+  if (campaignStageOn(config, "prefill") && config.prefill.contextSizes.length === 0) return false;
+  return true;
 }
 
 function stageLabel(t: (key: string, options?: Record<string, unknown>) => string, stage: CampaignStage | null): string {
@@ -443,7 +485,8 @@ function StageList({ run }: { run: CampaignRun }) {
     <ol>
       {CAMPAIGN_STAGES.map((stage) => {
         const id = stage === "tool-eval" ? run.jobs.toolEval : run.jobs[stage];
-        const mark = id ? (run.stage === stage && run.status === "running" ? t("campaign.stageNow") : t("campaign.stageDone")) : t("campaign.stageWaiting");
+        const mark = !campaignStageOn(run.config, stage) ? t("campaign.stageSkipped")
+          : id ? (run.stage === stage && run.status === "running" ? t("campaign.stageNow") : t("campaign.stageDone")) : t("campaign.stageWaiting");
         return <li key={stage}>{stageLabel(t, stage)} — {mark}</li>;
       })}
     </ol>
@@ -479,6 +522,11 @@ function diffLabel(t: (key: string) => string, field: CampaignDiffField): string
     case "quality.profile": return t("campaign.diff.qualityProfile");
     case "toolEval.template": return t("campaign.diff.toolProfile");
     case "toolEval.concurrency": return t("campaign.diff.toolConcurrency");
+    case "decode.enabled": return t("campaign.diff.decodeEnabled");
+    case "prefill.enabled": return t("campaign.diff.prefillEnabled");
+    case "quality.enabled": return t("campaign.diff.qualityEnabled");
+    case "quality.longRecall": return t("campaign.diff.longRecall");
+    case "toolEval.enabled": return t("campaign.diff.toolEnabled");
     default: return field;
   }
 }
