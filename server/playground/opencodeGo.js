@@ -335,40 +335,54 @@ export function priceLabel(cost) {
 }
 
 /**
- * Monthly usage included with the $10 Go plan, from https://opencode.ai/go.
- * Infinity is an unlimited free model. Ids absent from that table stay unset.
+ * Fallback monthly usage for the $10 Go plan, used only when the live
+ * models payload has no `go.monthly_usage`. Infinity is an unlimited free
+ * model. Ids absent from that table stay unset.
  * @type {Record<string, number>}
  */
 export const GO_PLAN_ALLOWANCE = {
   "glm-5.3-flash": 60,
-  "glm-5.3": 15,
-  "glm-5.2": 60,
+  "glm-5.3": 200,
+  "glm-5.3-fast": 20,
+  "glm-5.4": 15,
   "kimi-k3": 15,
-  "kimi-k2.7-code": 60,
-  "longcat-2.0": 60,
-  "longcat-2.5-preview-free": Infinity,
-  "step-5-preview": 60,
-  "beam-free": Infinity,
+  "kimi-k3.1-pro": 60,
+  "kimi-k3.1-pro-fast": 20,
+  "kimi-k3.2-flash": 15,
+  "longcat-2.5": 60,
+  "step-5": 15,
+  "beam-contributor": Infinity,
+  "iceman-contributor-free": Infinity,
   "mimo-v2.6-flash": 60,
   "mimo-v2.6-pro": 15,
-  "mimo-v2.5": 60,
-  "mimo-v2.5-pro": 15,
-  "minimax-m3.1-flash-free": Infinity,
+  "minimax-m3.1-flash": 20,
   "minimax-m3": 60,
-  "muse-spark-1.3-contributor": 60,
-  "muse-spark-1.2-contributor": 60,
+  "minimax-m4": 15,
   "qwen3.8-max": 15,
   "qwen3.8-flash": 30,
   "qwen3.7-plus": 60,
-  "deepseek-v4.1-flash": 80,
+  "qwen4-max": 15,
+  "deepseek-v4.1-flash": 100,
+  "deepseek-v4.1-flash-fast": 20,
   "deepseek-v4-pro": 15,
-  "hy4-preview": 30,
-  hy3: 60,
+  hy4: 60,
+  "hy4-flash": 100,
   "grok-4.7": 15,
   "gpt-6-luna": 15,
   "gpt-5.6-luna": 15,
   "claude-haiku-5-5": 15,
-  "gemini-4-argon-contributor": 60,
+  "gemini-4-argon": 15,
+  "muse-ember-1.1": 60,
+  "subq-savant-1.4": 60,
+  "subq-savant-1.5": 60,
+  "jev-1.14": 10,
+  "jev-1.16": 10,
+  "gemini-decision-1": 10,
+  "gemini-decision-2": 10,
+  "gpt-6-luna-decision": 10,
+  "text-embedding-3-small": 10,
+  "qwen3-embedding-8b": 10,
+  "gemini-embedding-2": 10,
 };
 
 /**
@@ -379,6 +393,23 @@ export function goAllowanceLabel(id) {
   if (!Object.prototype.hasOwnProperty.call(GO_PLAN_ALLOWANCE, id)) return null;
   const amount = GO_PLAN_ALLOWANCE[id];
   return Number.isFinite(amount) ? `$${amount}` : "Unlimited";
+}
+
+/**
+ * Live Go models publish `go.monthly_usage.go` for the $10 plan. A present
+ * `go` object with a null usage table is an unlimited free model.
+ * @param {object | null | undefined} item
+ * @returns {string | null}
+ */
+export function goAllowanceFromLive(item) {
+  const go = item?.go;
+  if (!go || typeof go !== "object" || Array.isArray(go)) return null;
+  const usage = go.monthly_usage;
+  if (usage == null) return "Unlimited";
+  if (typeof usage !== "object" || Array.isArray(usage)) return null;
+  const amount = usage.go;
+  if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) return null;
+  return `$${amount}`;
 }
 
 /**
@@ -405,15 +436,18 @@ export function presentOpencodeGoModel(id, info = {}) {
  *
  * @param {{ data?: { id?: string }[] } | null | undefined} live
  * @param {Record<string, object> | null | undefined} metadata
+ * @param {{ allowances?: boolean }} [opts]
  */
-export function buildOpencodeGoCatalog(live, metadata) {
+export function buildOpencodeGoCatalog(live, metadata, opts = {}) {
   const meta = metadata && typeof metadata === "object" ? metadata : {};
   const rows = [];
   const data = Array.isArray(live?.data) ? live.data : [];
   for (const item of data) {
     const id = item?.id;
     if (typeof id !== "string" || !MODEL_ID.test(id)) continue;
-    rows.push(presentOpencodeGoModel(id, meta[id] || {}));
+    const row = presentOpencodeGoModel(id, meta[id] || {});
+    if (opts.allowances) row.allowance = goAllowanceFromLive(item) ?? goAllowanceLabel(id);
+    rows.push(row);
   }
   rows.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   return rows;
@@ -475,10 +509,7 @@ async function loadHostedCatalog(spec, opts = {}) {
     } catch {
       metadata = {};
     }
-    models = buildOpencodeGoCatalog(live, metadata);
-    if (spec.provider === "opencode-go") {
-      for (const row of models) row.allowance = goAllowanceLabel(row.id);
-    }
+    models = buildOpencodeGoCatalog(live, metadata, { allowances: spec.provider === "opencode-go" });
     const entry = { at: now, models };
     if (opts.cacheSlot) opts.cacheSlot.value = entry;
     else if (!opts.fetchImpl) catalogCaches[spec.provider] = entry;

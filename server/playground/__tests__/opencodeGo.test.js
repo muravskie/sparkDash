@@ -10,6 +10,7 @@ import {
   buildOpencodeGoCatalog,
   clearOpencodeCache,
   clearOpencodeGoCache,
+  goAllowanceFromLive,
   goAllowanceLabel,
   goChatBody,
   handleOpencodeGoStream,
@@ -253,10 +254,39 @@ test("catalog fetch joins the live list and reports whether a key is configured"
   });
   assert.equal(catalog.credential, false);
   assert.equal(catalog.models[0].line, "Hy3 · tools, reasoning · $0.14 in / $0.58 out per 1M");
-  assert.equal(catalog.models[0].allowance, "$60");
-  assert.equal(goAllowanceLabel("deepseek-v4.1-flash"), "$80");
-  assert.equal(goAllowanceLabel("beam-free"), "Unlimited");
+  assert.equal(catalog.models[0].allowance, null);
+  assert.equal(goAllowanceLabel("deepseek-v4.1-flash"), "$100");
+  assert.equal(goAllowanceLabel("glm-5.3"), "$200");
+  assert.equal(goAllowanceLabel("beam-contributor"), "Unlimited");
   assert.equal(goAllowanceLabel("omen-alpha"), null);
+});
+
+test("live Go monthly usage wins over the fallback allowance table", async () => {
+  clearOpencodeGoCache();
+  const catalog = await loadOpencodeGoCatalog({
+    env: {},
+    io: { existsSync: () => false, readFileSync: () => "", statSync: () => { throw new Error("no"); } },
+    fetchImpl: async (url) => {
+      if (String(url).endsWith("/models")) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: [
+              { id: "deepseek-v4.1-flash", go: { monthly_usage: { go: 100, "go-plus": 200 } } },
+              { id: "glm-5.3", go: { monthly_usage: { go: 200, "go-plus": 400 } } },
+              { id: "beam-contributor", go: { monthly_usage: null } },
+            ],
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ "opencode-go": { models: {} } }) };
+    },
+  });
+  const byId = Object.fromEntries(catalog.models.map((row) => [row.id, row.allowance]));
+  assert.equal(byId["deepseek-v4.1-flash"], "$100");
+  assert.equal(byId["glm-5.3"], "$200");
+  assert.equal(byId["beam-contributor"], "Unlimited");
+  assert.equal(goAllowanceFromLive({ go: { monthly_usage: { go: 100 } } }), "$100");
 });
 
 test("refresh skips the five-minute catalog cache", async () => {
@@ -315,4 +345,5 @@ test("opencode catalog includes deepseek-v4.1-flash-free from the zen list", asy
   const row = catalog.models.find((model) => model.id === "deepseek-v4.1-flash-free");
   assert.equal(row.name, "DeepSeek V4.1 Flash Free");
   assert.match(row.line, /free/);
+  assert.equal(row.allowance, undefined);
 });

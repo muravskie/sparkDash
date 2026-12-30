@@ -68,7 +68,7 @@ function providerNote(providerId: string, credential: boolean | null) {
   }
   return credential === false
     ? "OpenCode Go API key is not configured on the server, so chat cannot start. Set OPENCODE_GO_KEY_FILE to a mode-600 file containing the console API key."
-    : "Models, features, and per-1M prices come from OpenCode Go. Chat uses the subscription key on the server.";
+    : "Models, features, and per-1M prices come from OpenCode Go. The Go $10 figure is that model's monthly limit if used alone; paid Go models share one allowance. Chat uses the subscription key on the server.";
 }
 
 export interface ProviderCatalogModel {
@@ -78,7 +78,7 @@ export interface ProviderCatalogModel {
   features?: string[];
   context?: string | null;
   cost: { input: number; output: number; cache_read?: number; cache_write?: number } | null;
-  /** Monthly usage included with the $10 Go plan, for example "$80" or "Unlimited". */
+  /** Monthly usage included with the $10 Go plan if this model were used alone, for example "$100" or "Unlimited". Paid Go models share one allowance. */
   allowance?: string | null;
 }
 

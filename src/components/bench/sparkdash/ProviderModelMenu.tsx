@@ -33,7 +33,7 @@ export function ModelPriceTags({ model }: { model: ProviderCatalogModel }) {
         </>
       ) : null}
       {allowance ? (
-        <Tag title="Monthly usage included with the $10 Go subscription">Go $10 · {allowance}</Tag>
+        <Tag title="If you used only this model, the $10 Go plan would cover this much per month. All paid Go models share one allowance, so using one leaves less for the others.">Go $10 · {allowance}</Tag>
       ) : null}
     </span>
   );
@@ -154,7 +154,7 @@ export function ProviderModelMenu({
                 <th scope="col" className="bp-num" title="Cached input price per 1M tokens">Cache</th>
                 <th scope="col" className="bp-num" title="Cache write price per 1M tokens">Write</th>
                 {showAllowance ? (
-                  <th scope="col" className="bp-num" title="Monthly usage included with the $10 Go subscription">Go $10</th>
+                  <th scope="col" className="bp-num" title="If you used only this model, the $10 Go plan would cover this much per month. All paid Go models share one allowance, so using one leaves less for the others.">Go $10</th>
                 ) : null}
               </tr>
             </thead>
