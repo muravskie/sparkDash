@@ -313,6 +313,7 @@ test("playground stream pipes engine SSE and generation-defaults reports live sa
         max_tokens: 2048,
         chat_template_kwargs: { enable_thinking: true, reasoning_effort: "high" },
         thinking_token_budget: 128,
+        turnId: "turn-live-stream-1",
       }),
     });
     assert.equal(res.status, 200);
@@ -321,6 +322,7 @@ test("playground stream pipes engine SSE and generation-defaults reports live sa
     assert.match(text, /"content":"Hi"/);
     assert.match(text, /\[DONE\]/);
     assert.equal(chatBody.model, "served");
+    assert.equal(chatBody.turnId, undefined);
     assert.equal(chatBody.temperature, 0.2);
     assert.equal(chatBody.max_tokens, 2048);
     assert.equal(chatBody.stream, true);
@@ -328,8 +330,122 @@ test("playground stream pipes engine SSE and generation-defaults reports live sa
     assert.equal(chatBody.thinking_token_budget, 128);
     assert.equal(chatBody.chat_template_kwargs.reasoning_effort, "high");
     assert.equal(chatBody.port, undefined);
+
+    const cached = await fetch(`http://127.0.0.1:${port}/api/playground/turns/turn-live-stream-1`);
+    assert.equal(cached.status, 200);
+    const snap = await cached.json();
+    assert.equal(snap.status, "completed");
+    assert.equal(snap.content, "Hi");
   } finally {
     await close(server);
     await close(upstream);
   }
 });
+
+test("playground stream keeps generating after the browser disconnects", async () => {
+  let upstreamClosed = false;
+  let release;
+  const hold = new Promise((resolve) => {
+    release = resolve;
+  });
+  const upstream = http.createServer((req, res) => {
+    if (req.url === "/server_info?config_format=json") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ default_sampling_params: { temperature: 0.6 } }));
+      return;
+    }
+    if (req.url !== "/v1/chat/completions") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    req.resume();
+    res.on("close", () => {
+      if (!res.writableEnded) upstreamClosed = true;
+    });
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write(sseChunk({ choices: [{ delta: { content: "partial" } }] }));
+    void hold.then(() => {
+      res.write(sseChunk({ choices: [{ delta: { content: " done" }, finish_reason: "stop" }] }));
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  const upstreamPort = await listen(upstream);
+  const app = express();
+  app.use("/api/sparks/:id/playground/stream", express.json({ limit: "100mb" }));
+  app.use(express.json());
+  registerPlaygroundRoutes(app, {
+    registry: { getSpark: () => spark },
+    monitors: new Map([
+      ["s1", { snapshot: () => ({ metrics: { llm: [{ port: 4321, backend: "vllm", modelId: "served" }] } }) }],
+    ]),
+    benchHttpTarget: async () => ({
+      port: 4321,
+      tls: false,
+      apiKey: null,
+      custom: false,
+      resolveTarget: async () => ({
+        host: "127.0.0.1",
+        port: upstreamPort,
+        via: "direct",
+        close() {},
+      }),
+    }),
+  });
+  const server = http.createServer(app);
+  const port = await listen(server);
+  const ac = new AbortController();
+  try {
+    const pending = fetch(`http://127.0.0.1:${port}/api/sparks/s1/playground/stream`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        port: 4321,
+        turnId: "turn-sleep-recover-1",
+        messages: [{ role: "user", content: "hi" }],
+      }),
+      signal: ac.signal,
+    });
+    const res = await pending;
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    while (!buf.includes("partial")) {
+      const step = await reader.read();
+      if (step.done) break;
+      buf += decoder.decode(step.value, { stream: true });
+    }
+    assert.match(buf, /partial/);
+    ac.abort();
+    await reader.read().catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(upstreamClosed, false);
+    const mid = await fetch(`http://127.0.0.1:${port}/api/playground/turns/turn-sleep-recover-1`);
+    const running = await mid.json();
+    assert.equal(running.status, "running");
+    assert.equal(running.content, "partial");
+    release();
+    const finished = await viWait(async () => {
+      const snap = await fetch(`http://127.0.0.1:${port}/api/playground/turns/turn-sleep-recover-1`).then((r) => r.json());
+      return snap.status === "completed" ? snap : null;
+    });
+    assert.equal(finished.content, "partial done");
+    const stopped = await fetch(`http://127.0.0.1:${port}/api/playground/turns/turn-sleep-recover-1/stop`, { method: "POST" });
+    assert.equal(stopped.status, 200);
+  } finally {
+    release();
+    ac.abort();
+    await close(server);
+    await close(upstream);
+  }
+});
+
+async function viWait(fn, ms = 2000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const value = await fn();
+    if (value) return value;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("timed out");
+}

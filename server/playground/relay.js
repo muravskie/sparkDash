@@ -13,6 +13,7 @@ import { handleOpenRouterStream, loadOpenRouterCatalog } from "./openrouter.js";
 import { proxyChatStream } from "./passthrough.js";
 import { registerHtmlPreviewPost } from "./htmlPreview.js";
 import { buildChatBody, messagesForReplay, parseConcurrency } from "./requestBody.js";
+import { failTurn, finishTurnStream, getTurn, parseTurnId, snapshotTurn, startTurn, stopTurn } from "./turns.js";
 
 /**
  * @param {import("express").Response} res
@@ -209,6 +210,26 @@ export function registerPlaygroundRoutes(app, deps) {
     }
   });
 
+  app.get("/api/playground/turns/:id", (req, res) => {
+    const id = parseTurnId(req.params.id);
+    const turn = id ? getTurn(id) : null;
+    if (!turn) {
+      fail(res, 404, "Playground turn not found");
+      return;
+    }
+    res.json(snapshotTurn(turn));
+  });
+
+  app.post("/api/playground/turns/:id/stop", (req, res) => {
+    const id = parseTurnId(req.params.id);
+    const turn = id ? stopTurn(id) : null;
+    if (!turn) {
+      fail(res, 404, "Playground turn not found");
+      return;
+    }
+    res.json(snapshotTurn(turn));
+  });
+
   app.get("/api/sparks/:id/playground/session", async (req, res) => {
     const spark = loadSpark(deps.registry, req, res);
     if (!spark) return;
@@ -275,12 +296,35 @@ export function registerPlaygroundRoutes(app, deps) {
         : payload.provider === "openrouter"
           ? handleOpenRouterStream
           : null;
-    if (hosted) {
-      const ac = disconnectController(res);
+    const turnId = parseTurnId(payload.turnId);
+    let turn = null;
+    if (payload.turnId != null && payload.turnId !== "" && !turnId) {
+      fail(res, 400, "Playground turn id is invalid");
+      return;
+    }
+    if (turnId) {
       try {
-        await hosted({ res, body: payload, signal: ac.signal });
+        turn = startTurn(turnId, typeof payload.provider === "string" && payload.provider ? payload.provider : req.params.id);
       } catch (err) {
-        if (ac.signal.aborted || res.headersSent || res.writableEnded) {
+        fail(res, err.status || 500, err.message || "Could not start the playground turn");
+        return;
+      }
+    }
+    const ac = turn ? turn.abort : disconnectController(res);
+    if (hosted) {
+      try {
+        await hosted({ res, body: payload, signal: ac.signal, turn });
+        finishTurnStream(turn);
+      } catch (err) {
+        if (ac.signal.aborted) {
+          finishTurnStream(turn);
+          if (!res.writableEnded) {
+            try { res.end(); } catch { /* the browser already left */ }
+          }
+          return;
+        }
+        failTurn(turn, err.message || "Playground request failed");
+        if (res.headersSent || res.writableEnded) {
           if (!res.writableEnded) {
             try { res.end(); } catch { /* the browser already left */ }
           }
@@ -291,15 +335,17 @@ export function registerPlaygroundRoutes(app, deps) {
       return;
     }
     if (typeof payload.provider === "string" && payload.provider) {
+      failTurn(turn, "Unknown provider");
       fail(res, 400, "Unknown provider");
       return;
     }
     const spark = loadSpark(deps.registry, req, res);
-    if (!spark) return;
-    const ac = disconnectController(res);
+    if (!spark) {
+      failTurn(turn, "Spark not found");
+      return;
+    }
     let opened = null;
     try {
-      const payload = req.body && typeof req.body === "object" ? req.body : {};
       opened = await openTarget(deps, spark, payload, ac.signal);
       const ctx = await readEngineContext({
         baseUrl: opened.baseUrl,
@@ -316,9 +362,19 @@ export function registerPlaygroundRoutes(app, deps) {
         modelId: ctx.modelId,
         body: payload,
         signal: ac.signal,
+        turn,
       });
+      finishTurnStream(turn);
     } catch (err) {
-      if (ac.signal.aborted || res.headersSent || res.writableEnded) {
+      if (ac.signal.aborted) {
+        finishTurnStream(turn);
+        if (!res.writableEnded) {
+          try { res.end(); } catch { /* the browser already left */ }
+        }
+        return;
+      }
+      failTurn(turn, err.message || "Playground request failed");
+      if (res.headersSent || res.writableEnded) {
         if (!res.writableEnded) {
           try { res.end(); } catch { /* the browser already left */ }
         }

@@ -8,6 +8,7 @@
  */
 
 import { fetch as undiciFetch } from "undici";
+import { endLiveSse, failTurn, feedTurnChunk, writeLiveSse } from "./turns.js";
 
 const RESPONSES = new Set([
   "grok-4.6",
@@ -741,8 +742,9 @@ export function createSseReader() {
  * @param {import("express").Response} res
  * @param {unknown} chunk
  */
-function writeChunk(res, chunk) {
-  res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+function writeChunk(res, chunk, turn) {
+  feedTurnChunk(turn, chunk);
+  writeLiveSse(res, `data: ${JSON.stringify(chunk)}\n\n`);
 }
 
 /**
@@ -755,6 +757,7 @@ function writeChunk(res, chunk) {
  *   signal: AbortSignal,
  *   extraHeaders?: Record<string, string>,
  *   dispatcher?: import("undici").Dispatcher,
+ *   turn?: object | null,
  * }} opts
  */
 export async function proxyAdaptedGoStream(opts) {
@@ -778,22 +781,25 @@ export async function proxyAdaptedGoStream(opts) {
   if (!upstream.ok) {
     let text = await upstream.text().catch(() => "");
     if (opts.apiKey) text = text.split(opts.apiKey).join("[redacted]");
-    if (!opts.res.headersSent) {
+    if (!opts.res.headersSent && !opts.res.writableEnded && !opts.res.destroyed) {
       opts.res.status(upstream.status);
       opts.res.setHeader("Content-Type", upstream.headers.get("content-type") || "text/plain; charset=utf-8");
       opts.res.send(text.slice(0, 65536));
     }
+    failTurn(opts.turn, text.slice(0, 2000) || `Inference endpoint returned HTTP ${upstream.status}`);
     return;
   }
   const contentType = upstream.headers.get("content-type") || "";
   if (!upstream.body || (!contentType.includes("text/event-stream") && !contentType.includes("application/json") && !contentType.includes("text/plain"))) {
     throw fail("Inference endpoint did not return an event stream", 502);
   }
-  opts.res.status(200);
-  opts.res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-  opts.res.setHeader("Cache-Control", "no-store");
-  opts.res.setHeader("X-Accel-Buffering", "no");
-  if (typeof opts.res.flushHeaders === "function") opts.res.flushHeaders();
+  if (!opts.res.headersSent && !opts.res.writableEnded && !opts.res.destroyed) {
+    opts.res.status(200);
+    opts.res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    opts.res.setHeader("Cache-Control", "no-store");
+    opts.res.setHeader("X-Accel-Buffering", "no");
+    if (typeof opts.res.flushHeaders === "function") opts.res.flushHeaders();
+  }
   const translator = createGoTranslator(built.protocol);
   const reader = createSseReader();
   const web = upstream.body.getReader();
@@ -811,11 +817,11 @@ export async function proxyAdaptedGoStream(opts) {
     try {
       data = JSON.parse(ev.data);
     } catch {
-      writeChunk(opts.res, { error: { message: "Malformed inference stream event" } });
+      writeChunk(opts.res, { error: { message: "Malformed inference stream event" } }, opts.turn);
       stopped = true;
       return;
     }
-    for (const chunk of translator.push(redactKey(data, opts.apiKey))) writeChunk(opts.res, chunk);
+    for (const chunk of translator.push(redactKey(data, opts.apiKey))) writeChunk(opts.res, chunk, opts.turn);
   };
   try {
     for (;;) {
@@ -826,22 +832,22 @@ export async function proxyAdaptedGoStream(opts) {
         if (stopped) break;
       }
     }
-    if (!stopped && !opts.res.writableEnded) {
+    if (!stopped) {
       for (const ev of reader.feed(decode.decode())) apply(ev);
       for (const ev of reader.finish()) apply(ev);
-      for (const chunk of translator.end()) writeChunk(opts.res, chunk);
-      opts.res.write("data: [DONE]\n\n");
+      for (const chunk of translator.end()) writeChunk(opts.res, chunk, opts.turn);
+      writeLiveSse(opts.res, "data: [DONE]\n\n");
     }
   } catch (err) {
-    if (!opts.signal?.aborted && opts.res.headersSent && !opts.res.writableEnded) {
-      writeChunk(opts.res, { error: { message: "OpenCode Go stream failed" } });
+    if (!opts.signal?.aborted) {
+      writeChunk(opts.res, { error: { message: "OpenCode Go stream failed" } }, opts.turn);
     } else if (!opts.res.headersSent) {
       throw err;
     }
   } finally {
     await web.cancel().catch(() => undefined);
     web.releaseLock();
-    if (!opts.res.writableEnded) opts.res.end();
+    endLiveSse(opts.res);
   }
 }
 

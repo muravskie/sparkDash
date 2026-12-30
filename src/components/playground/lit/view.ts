@@ -4,7 +4,7 @@ import {LightElement} from './base';
 import {ChatStreamReducer, readChatStream, type TurnState} from './stream';
 import type {Model} from './model';
 import {attachmentPromptText, attachmentWithinLimits, formatAttachmentSize, messageTitle, messagesForHistory, readAttachment, redactRequest} from './attachments';
-import {asRequestFailure, describeRequestFailure, failureDetailLabel, failureFromResponse, type RequestFailure} from './failure';
+import {asRequestFailure, describeRequestFailure, failureDetailLabel, failureFromResponse, isBrowserNetworkFailure, type RequestFailure} from './failure';
 import {defaults, MAX_TOKEN_CHOICES, MAX_OUTPUT_TOKENS, MAX_RESPONSE_CHARS, normalizeSetup, type Attachment, type Message, type Setup, type ToolCall} from './types';
 import {buildRequest} from './request';
 import {importChatRequest} from './import';
@@ -19,6 +19,7 @@ import './answer-view';
 import type {AnswerView} from './answer-view';
 import {readProbeRing, recordProbeRing, type EngineProbe, type ProbeRow} from './metricsStrip';
 import {STREAM_YIELD_MS, appendText} from './streamPace';
+import {clearPendingTurn, newTurnId, readPendingTurn, validTurnSnapshot, writePendingTurn, type TurnSnapshot} from './turns';
 import './metricsStrip';
 
 function waitUntil(delayMs: number, signal: AbortSignal): Promise<void> {
@@ -154,8 +155,11 @@ export class Playground extends LightElement {
   private follow = true;
   /** True when the page was hidden during the current request, such as a phone sleep. */
   private requestWentHidden = false;
+  private recoverTimer: ReturnType<typeof setTimeout> | null = null;
+  private recoverTurnId: string | null = null;
   private onVisibility = () => {
     if (document.visibilityState === 'hidden' && (this.busy || this.replayBusy)) this.requestWentHidden = true;
+    if (document.visibilityState === 'visible') void this.recoverPendingTurn();
   };
 
   constructor() {
@@ -269,8 +273,9 @@ export class Playground extends LightElement {
       this.deletedReplayTurns = new Set(deleted.turns);
     } catch { /* a damaged delete list only risks restoring a removed prompt */ }
     document.addEventListener('visibilitychange', this.onVisibility);
+    void this.recoverPendingTurn();
   }
-  disconnectedCallback() {super.disconnectedCallback(); document.removeEventListener('visibilitychange', this.onVisibility); this.stopTokenWatch(); this.controller?.abort(); this.stopReplayBatch(); if (this.replayTimer) clearInterval(this.replayTimer); this.defaultsRequest?.abort(); if (this.copyTimer) clearTimeout(this.copyTimer);}
+  disconnectedCallback() {super.disconnectedCallback(); document.removeEventListener('visibilitychange', this.onVisibility); this.stopRecoverPoll(); this.stopTokenWatch(); this.controller?.abort(); this.stopReplayBatch(); if (this.replayTimer) clearInterval(this.replayTimer); this.defaultsRequest?.abort(); if (this.copyTimer) clearTimeout(this.copyTimer);}
   private replyStarted(state: { content: string; reasoning?: string; toolCalls: unknown[] }) {
     return !!(state.content || state.reasoning || state.toolCalls.length);
   }
@@ -288,7 +293,7 @@ export class Playground extends LightElement {
     if (changed.has('model') && (changed.get('model') as Model | undefined)?.id !== this.model?.id) {
       this.stopReplayBatch(); this.selectedRunIds = []; this.replayConcurrency = 0;
       this.stopTokenWatch();
-      this.controller?.abort(); this.controller = null; this.busy = false;
+      this.stopGeneration(); this.controller = null; this.busy = false;
       const modelId = this.model?.id || '';
       const previous = this.currentByModel.get(modelId);
       const conversation = this.conversations.find(c => c.id === previous) || this.conversations.filter(c => c.modelId === modelId).sort((a, b) => b.updatedAt - a.updatedAt)[0];
@@ -931,6 +936,8 @@ export class Playground extends LightElement {
     this.liveToolNames = '';
     this.sync(conversationId, conversation, true);
     this.persist(conversationId);
+    const turnId = newTurnId();
+    writePendingTurn({turnId, conversationId, sparkId: this.sparkId});
     this.requestWentHidden = document.visibilityState === 'hidden';
     const reducer = new ChatStreamReducer();
     const clock = new TurnClock(performance.now());
@@ -942,6 +949,7 @@ export class Playground extends LightElement {
     let publishTimer: ReturnType<typeof setTimeout> | null = null;
     let rejectWithoutReply = false;
     let failure: RequestFailure | null = null;
+    let recoverAfterDrop = false;
     const publish = () => {
       if (publishTimer) {clearTimeout(publishTimer); publishTimer = null;}
       if (this.controller !== controller) return;
@@ -969,7 +977,7 @@ export class Playground extends LightElement {
       publishTimer = setTimeout(publish, STREAM_YIELD_MS);
     };
     try {
-      const response = await this.postChat(body, controller.signal);
+      const response = await this.postChat({...body, turnId}, controller.signal);
       if (!response.ok) throw await failureFromResponse(response);
       const effective = Number(response.headers.get('X-Effective-Max-Tokens'));
       if (this.controller === controller && Number.isInteger(effective) && effective > 0) {
@@ -992,12 +1000,17 @@ export class Playground extends LightElement {
         } else schedulePublish();
       }
       if (controller.signal.aborted) assistant.interrupted = true;
-      else if (!reducer.state.finish) throw describeRequestFailure('The stream ended before the model server reported that the reply was finished.', null, this.replyStarted(reducer.state) ? 'partial' : 'refused');
+      else if (!reducer.state.finish) {
+        if (readPendingTurn()) recoverAfterDrop = true;
+        else throw describeRequestFailure('The stream ended before the model server reported that the reply was finished.', null, this.replyStarted(reducer.state) ? 'partial' : 'refused');
+      }
     } catch (err) {
       const started = this.replyStarted(reducer.state);
       const reported = asRequestFailure(err, started ? 'partial' : 'refused', { pageHidden: this.requestWentHidden });
       if (controller.signal.aborted) assistant.interrupted = true;
-      else {
+      else if (readPendingTurn() && (isBrowserNetworkFailure(reported.detail, reported.status) || /stream ended before/i.test(reported.detail))) {
+        recoverAfterDrop = true;
+      } else {
         failure = reported;
         if (started) assistant.failure = reported;
         else rejectWithoutReply = true;
@@ -1025,13 +1038,14 @@ export class Playground extends LightElement {
           usageEstimated = true;
         }
       }
-      const stats = clock.finish(state, ended, !!assistant.interrupted);
+      const stats = clock.finish(state, ended, !!assistant.interrupted || recoverAfterDrop);
       const generated = clock.live(state, ended);
       const cost = usageEstimated ? null : turnCostUsd(state.usage, this.model?.price);
       const servedEngine = model.displayEngine || model.engine || this.generationDefaults?.engine || null;
       Object.assign(assistant, {
         content: state.content, reasoning: state.reasoning, tool_calls: [...state.toolCalls],
-        usage: state.usage, stats, finish: assistant.interrupted ? 'interrupted' : assistant.failure ? 'error' : state.finish,
+        usage: state.usage, stats, finish: recoverAfterDrop || assistant.interrupted ? 'interrupted' : assistant.failure ? 'error' : state.finish,
+        ...(recoverAfterDrop ? {interrupted: true} : {}),
         ...(usageEstimated ? {usage_estimated: true} : {}),
         ...(Number.isInteger(outputLimit) && outputLimit > 0 ? {output_limit: outputLimit} : {}),
         ...(cost != null ? {cost_usd: cost} : {}),
@@ -1058,6 +1072,16 @@ export class Playground extends LightElement {
         this.liveStats = {...clock.live(state, performance.now()), elapsed_ms: assistant.stats!.elapsed_ms ?? 0, ttft_ms: assistant.stats!.ttft_ms};
         this.stopTokenWatch(); this.busy = false; this.controller = null;
       }
+      if (recoverAfterDrop) {
+        const recovered = await this.recoverPendingTurn();
+        if (!recovered && this.controller == null) {
+          assistant.interrupted = true;
+          assistant.finish = 'interrupted';
+          this.sync(conversationId, conversation);
+          this.persist();
+          this.notice = 'The connection dropped. The reply will be restored if the server still has it.';
+        }
+      } else if (!controller.signal.aborted) clearPendingTurn(turnId);
     }
   }
   private startTokenWatch() {
@@ -1116,7 +1140,107 @@ export class Playground extends LightElement {
       <div class="log-controls"><button @click=${() => this.importConversation()} ?disabled=${this.busy || this.replayBusy || !this.model || !this.importText.trim()}>Import conversation</button><button @click=${() => this.importConversation(true)} ?disabled=${this.busy || this.replayBusy || !this.model?.healthy || this.stale || !this.importText.trim()}>Import & send</button><button @click=${() => {this.importOpen = false; this.importError = '';}}>Cancel</button></div>
     </div>`;
   }
-  private discard() {if (this.busy) return; this.sync(this.activeId, this.messages.filter(m => !m.interrupted)); this.error = ''; this.persist();}
+  private discard() {if (this.busy) return; this.stopServerTurn(); this.sync(this.activeId, this.messages.filter(m => !m.interrupted)); this.error = ''; this.persist();}
+  private stopServerTurn() {
+    const pending = readPendingTurn();
+    this.stopRecoverPoll();
+    this.recoverTurnId = null;
+    if (!pending) return;
+    clearPendingTurn(pending.turnId);
+    void apiFetch(`/api/playground/turns/${encodeURIComponent(pending.turnId)}/stop`, {method: 'POST'}).catch(() => undefined);
+  }
+  private stopGeneration() {
+    const recovering = !!this.recoverTurnId && !this.controller;
+    this.controller?.abort();
+    this.stopServerTurn();
+    if (!recovering) return;
+    this.busy = false;
+    const last = this.messages[this.messages.length - 1];
+    if (last?.role === 'assistant') {
+      last.interrupted = true;
+      last.finish = 'interrupted';
+      this.sync(this.activeId, this.messages);
+      this.persist();
+    }
+  }
+  private stopRecoverPoll() {
+    if (this.recoverTimer) {clearTimeout(this.recoverTimer); this.recoverTimer = null;}
+  }
+  private applyTurnSnapshot(conversationId: string, snap: TurnSnapshot) {
+    const conversation = this.conversations.find(c => c.id === conversationId);
+    if (!conversation) return false;
+    const messages = [...conversation.messages];
+    const last = messages[messages.length - 1];
+    if (!last || last.role !== 'assistant') messages.push({role: 'assistant', content: ''});
+    const assistant = {...messages[messages.length - 1]};
+    assistant.content = snap.content;
+    assistant.reasoning = snap.reasoning;
+    assistant.tool_calls = snap.toolCalls;
+    if (snap.usage) assistant.usage = snap.usage;
+    delete assistant.failure;
+    if (snap.status === 'running') {
+      assistant.interrupted = false;
+      assistant.finish = null;
+    } else if (snap.status === 'cancelled') {
+      assistant.interrupted = true;
+      assistant.finish = 'interrupted';
+    } else if (snap.status === 'failed') {
+      assistant.interrupted = false;
+      assistant.finish = 'error';
+      assistant.failure = describeRequestFailure(snap.error || 'The cached reply failed.', null, snap.content || snap.reasoning || snap.toolCalls.length ? 'partial' : 'refused');
+    } else {
+      assistant.interrupted = false;
+      assistant.finish = snap.finish || 'stop';
+    }
+    messages[messages.length - 1] = assistant;
+    conversation.messages = messages;
+    conversation.updatedAt = Date.now();
+    if (conversationId === this.activeId) this.messages = [...messages];
+    this.persist();
+    this.requestUpdate();
+    return true;
+  }
+  private async recoverPendingTurn() {
+    const pending = readPendingTurn();
+    if (!pending) return false;
+    if (this.controller && this.busy && this.recoverTurnId !== pending.turnId) return false;
+    try {
+      const response = await apiFetch(`/api/playground/turns/${encodeURIComponent(pending.turnId)}`);
+      if (response.status === 404) return false;
+      if (!response.ok) return false;
+      const snap = await response.json();
+      if (!validTurnSnapshot(snap)) return false;
+      if (pending.conversationId !== this.activeId) {
+        const conversation = this.conversations.find(c => c.id === pending.conversationId);
+        if (conversation && conversation.modelId === this.model?.id) this.activate(conversation);
+      }
+      if (!this.applyTurnSnapshot(pending.conversationId, snap)) return false;
+      this.recoverTurnId = pending.turnId;
+      if (snap.status === 'running') {
+        this.busy = true;
+        this.error = '';
+        this.notice = 'Recovered a reply that kept generating while this page was away.';
+        this.stopRecoverPoll();
+        if (document.visibilityState === 'visible') {
+          this.recoverTimer = setTimeout(() => { void this.recoverPendingTurn(); }, 1000);
+        }
+        return true;
+      }
+      this.busy = false;
+      this.recoverTurnId = null;
+      this.stopRecoverPoll();
+      if (snap.status === 'failed' && snap.error) this.error = snap.error;
+      else this.notice = snap.status === 'cancelled' ? '' : 'Recovered the reply that finished while this page was away.';
+      clearPendingTurn(pending.turnId);
+      return true;
+    } catch {
+      if (document.visibilityState === 'visible') {
+        this.stopRecoverPoll();
+        this.recoverTimer = setTimeout(() => { void this.recoverPendingTurn(); }, 1500);
+      }
+      return false;
+    }
+  }
   private deleteConversation() {
     if (this.busy) return;
     this.conversations = this.conversations.filter(c => c.id !== this.activeId);
@@ -1252,7 +1376,7 @@ export class Playground extends LightElement {
       ${this.busy && this.tokenWaitSeconds >= TOKEN_STALL_SECONDS ? html`<div class="notice error" role="status">No tokens received for ${this.tokenWaitSeconds} s. A long prefill, another request, or stalled generation may be delaying this reply while the API still responds.</div>` : nothing}
       <div class="chat-messages" aria-label="Conversation messages" @scroll=${this.trackScroll}>${this.messages.length ? this.messages.map((m, index) => html`<article class="chat-message ${m.role}"><div class="message-role">${m.role}${m.interrupted ? html`<span> · interrupted</span>` : nothing}${this.userCopy(m)}</div>${this.renderMessageBody(m, index)}${m.usage || m.stats || m.finish === 'length' || m.role === 'assistant' && m.failure ? renderTurnStatus(m) : nothing}${m.interrupted ? html`<button @click=${this.discard} ?disabled=${this.busy}>Discard interrupted reply</button>` : nothing}</article>`) : html`<div class="chat-empty">Start a conversation with ${this.model?.name || 'a model'}.<span>Answers and reasoning stream here. Attach images and files, or enter tool results manually.</span></div>`}</div>
       ${this.pending.length && !this.busy && !this.replayBusy ? html`<div class="tool-results"><h2>Tool results</h2><p class="context-note">Provide each function's result to continue the conversation.</p>${this.pending.map(t => html`<label>${t.function.name}<textarea aria-label=${`Result for ${t.function.name}`} .value=${this.toolResults[t.id] || ''} @input=${(e: Event) => {this.toolResults = {...this.toolResults, [t.id]: (e.target as HTMLTextAreaElement).value};}} placeholder="Enter the tool result"></textarea></label>`)}<button @click=${() => void this.send(true)} ?disabled=${!this.model?.healthy || this.stale || this.replayBusy}>Submit results & continue</button></div>` : nothing}
-      <form class="composer ${this.dragging ? 'dragging' : ''}" @submit=${(e: Event) => {e.preventDefault(); void this.send();}} @dragover=${this.onDragOver} @dragleave=${this.onDragLeave} @drop=${this.onDrop}>${this.renderFiles(this.attachments, true)}<label class="sr-only" for="chat-prompt">Message</label><textarea id="chat-prompt" .value=${this.draft} @input=${(e: Event) => {this.draft = (e.target as HTMLTextAreaElement).value;}} @paste=${this.onPaste} ?disabled=${this.busy || this.replayBusy || !!this.pending.length} placeholder="Message the selected model. Paste or drop images and files to attach them." @keydown=${(e: KeyboardEvent) => {if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {e.preventDefault(); void this.send();}}}></textarea><div class="composer-actions">${this.busy ? html`<span class="live-generation-stats" aria-label="Generation progress"><span role="timer" aria-live="off" title="Elapsed time for this request, including waiting"></span><span title="Time to first reasoning, answer, or tool output; engine timing is used after completion when available"></span><span title="Generated tokens reported by the engine, including thinking and answer"></span></span>` : renderLiveStatus(this.displayedStats, false)}<div class="composer-buttons"><input id="chat-files" class="file-input" type="file" multiple tabindex="-1" aria-hidden="true" ?disabled=${this.busy || this.replayBusy || !!this.pending.length} @change=${this.onFileInput}><button type="button" @click=${() => this.querySelector<HTMLInputElement>('#chat-files')?.click()} ?disabled=${this.busy || this.replayBusy || !!this.pending.length} title="Images are sent to the model as images. Text files are included in the prompt. Other files are sent as file data. Up to 8 files.">Attach files</button>${this.busy ? html`<button type="button" @click=${() => this.controller?.abort()}>Stop generation</button>` : html`<button type="submit" ?disabled=${!this.model?.healthy || this.stale || this.replayBusy || !!this.pending.length || this.interrupted || !this.draft.trim() && !this.attachments.length && this.messages[this.messages.length - 1]?.role !== 'user'}>Send message</button>`}</div></div></form></div></section>
+      <form class="composer ${this.dragging ? 'dragging' : ''}" @submit=${(e: Event) => {e.preventDefault(); void this.send();}} @dragover=${this.onDragOver} @dragleave=${this.onDragLeave} @drop=${this.onDrop}>${this.renderFiles(this.attachments, true)}<label class="sr-only" for="chat-prompt">Message</label><textarea id="chat-prompt" .value=${this.draft} @input=${(e: Event) => {this.draft = (e.target as HTMLTextAreaElement).value;}} @paste=${this.onPaste} ?disabled=${this.busy || this.replayBusy || !!this.pending.length} placeholder="Message the selected model. Paste or drop images and files to attach them." @keydown=${(e: KeyboardEvent) => {if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {e.preventDefault(); void this.send();}}}></textarea><div class="composer-actions">${this.busy ? html`<span class="live-generation-stats" aria-label="Generation progress"><span role="timer" aria-live="off" title="Elapsed time for this request, including waiting"></span><span title="Time to first reasoning, answer, or tool output; engine timing is used after completion when available"></span><span title="Generated tokens reported by the engine, including thinking and answer"></span></span>` : renderLiveStatus(this.displayedStats, false)}<div class="composer-buttons"><input id="chat-files" class="file-input" type="file" multiple tabindex="-1" aria-hidden="true" ?disabled=${this.busy || this.replayBusy || !!this.pending.length} @change=${this.onFileInput}><button type="button" @click=${() => this.querySelector<HTMLInputElement>('#chat-files')?.click()} ?disabled=${this.busy || this.replayBusy || !!this.pending.length} title="Images are sent to the model as images. Text files are included in the prompt. Other files are sent as file data. Up to 8 files.">Attach files</button>${this.busy ? html`<button type="button" @click=${() => this.stopGeneration()}>Stop generation</button>` : html`<button type="submit" ?disabled=${!this.model?.healthy || this.stale || this.replayBusy || !!this.pending.length || this.interrupted || !this.draft.trim() && !this.attachments.length && this.messages[this.messages.length - 1]?.role !== 'user'}>Send message</button>`}</div></div></form></div></section>
       <div class="playground-performance"><spark-metrics .rows=${this.probeRows} .now=${this.probe} .windowSeconds=${this.windowSeconds} .sampledAt=${this.sampledAt} .generationSpan=${this.generationFirstAt == null ? null : {firstAt: this.generationFirstAt, endAt: this.generationEndAt}}></spark-metrics></div>
       </div>
       <aside class="panel chat-settings"><div class="panel-heading"><h2>Generation settings</h2></div><fieldset ?disabled=${this.busy || this.replayBusy}><label>System prompt<textarea .value=${this.setup.system} @input=${(e: Event) => this.setupField('system', (e.target as HTMLTextAreaElement).value)} placeholder="Optional instructions"></textarea></label><div class="parameter-grid">${(['temperature', 'top_p'] as const).map(key => html`<label>${{temperature: 'Temperature', top_p: 'Top P'}[key]}<input type="number" step="0.1" .value=${this.setup[key]} @input=${(e: Event) => this.setupField(key, (e.target as HTMLInputElement).value)} placeholder=${this.samplingPlaceholder(key)} title=${'Engine default: ' + (this.generationDefaults?.engine_defaults[key] ?? 'not reported') + '; model metadata: ' + (this.generationDefaults?.model_defaults[key] ?? 'not available')}>${this.renderSamplingDefault(key)}</label>`)}<label>Top K<input aria-label="Top K" type="number" min="0" step="1" .value=${this.setup.top_k ?? ''} @input=${(e: Event) => this.setupField('top_k', (e.target as HTMLInputElement).value)} placeholder=${this.samplingPlaceholder('top_k')}>${this.renderSamplingDefault('top_k')}</label><label>Max tokens<select aria-label="Max tokens" @change=${(e: Event) => this.setupField('max_tokens', (e.target as HTMLSelectElement).value)}>${!MAX_TOKEN_CHOICES.includes(Number(this.setup.max_tokens)) ? html`<option value=${this.setup.max_tokens} selected>${Number(this.setup.max_tokens).toLocaleString()}</option>` : nothing}${MAX_TOKEN_CHOICES.map(value => html`<option value=${String(value)} .selected=${this.setup.max_tokens === String(value)}>${value.toLocaleString()}</option>`)}</select></label></div><label>Thinking<select aria-label="Thinking" @change=${(e: Event) => this.setupField('thinking', (e.target as HTMLSelectElement).value)}>${['default', 'on', 'off'].map(v => html`<option value=${v} .selected=${this.setup.thinking === v}>${v === 'default' ? defaultLabel(this.generationDefaults, 'enable_thinking') : v === 'on' ? 'Enabled' : 'Disabled'}</option>`)}</select></label><label>Reasoning effort<select aria-label="Reasoning effort" ?disabled=${!this.setup.request_effort && !thinkingEnabled(this.setup.thinking, this.generationDefaults)} @change=${(e: Event) => this.setupField('reasoning_effort', (e.target as HTMLSelectElement).value)}>${['', 'low', 'medium', 'high', 'xhigh'].map(v => html`<option value=${v} .selected=${this.setup.reasoning_effort === v}>${v === '' ? defaultLabel(this.generationDefaults, 'reasoning_effort') : v === 'xhigh' ? 'Extra high' : v === 'low' ? 'Low' : v === 'high' ? 'High' : 'Medium'}</option>`)}</select></label>${!this.setup.request_effort && !thinkingEnabled(this.setup.thinking, this.generationDefaults) ? html`<span class="subtle">Reasoning effort requires thinking to be enabled.</span>` : nothing}<details class="advanced-settings"><summary>Advanced settings</summary><div class="advanced-settings-body">${this.renderPenaltyAndBudget()}${this.renderDefaultInfo()}<details><summary>Tools · JSON definitions</summary><textarea class="tools-editor" aria-label="Tool definitions" .value=${this.setup.tools} @input=${(e: Event) => this.setupField('tools', (e.target as HTMLTextAreaElement).value)} placeholder='[{"type":"function","function":{"name":"…","parameters":{…}}}]'></textarea></details></div></details><label>Preset name<input .value=${this.presetName} @input=${(e: Event) => {this.presetName = (e.target as HTMLInputElement).value;}} placeholder="Name your settings"></label><button @click=${this.savePreset}>Save preset</button>${this.presets.length ? html`<label>Load preset<select aria-label="Load preset" @change=${(e: Event) => {const p = this.presets.find(p => p.name === (e.target as HTMLSelectElement).value); if (p) {this.setup = normalizeSetup(p.setup); this.presetName = p.name;}}}><option value="">Choose a preset</option>${this.presets.map(p => html`<option value=${p.name}>${p.name}</option>`)}</select></label>` : nothing}</fieldset><details class="request-inspector"><summary>Last request · JSON</summary><pre>${this.lastRequestJson || 'Send a message to inspect the request.'}</pre></details><p class="context-note">Presets and up to 30 past conversations are saved in this browser. Images stay in this session and are left out of that history. Export JSON to keep a copy that includes them.</p></aside></div>${this.renderReplayHistory()}`;

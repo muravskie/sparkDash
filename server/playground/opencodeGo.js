@@ -584,6 +584,7 @@ export function goChatBody(body) {
  *   signal: AbortSignal,
  *   env?: NodeJS.ProcessEnv,
  *   io?: typeof fs,
+ *   turn?: object | null,
  * }} opts
  */
 export async function handleOpencodeGoStream(opts) {
@@ -607,6 +608,7 @@ export async function handleOpencodeGoStream(opts) {
     signal: opts.signal,
     extraHeaders,
     dispatcher: goDispatcher,
+    turn: opts.turn || null,
   };
   if (goProtocol(modelId) === "chat") {
     await proxyChatStream({ ...stream, engine: null });
@@ -636,7 +638,7 @@ export async function handleOpencodeStream(opts) {
     return;
   }
   if (isOpencodeFreeTier(modelId, catalogCaches.opencode?.models)) {
-    await streamOpencodeCli({ res: opts.res, modelId, body: opts.body, signal: opts.signal, env });
+    await streamOpencodeCli({ res: opts.res, modelId, body: opts.body, signal: opts.signal, env, turn: opts.turn || null });
     return;
   }
   const loaded = loadOpencodeGoKey(env, opts.io || fs);
@@ -656,5 +658,6 @@ export async function handleOpencodeStream(opts) {
     },
     dispatcher: goDispatcher,
     engine: null,
+    turn: opts.turn || null,
   });
 }

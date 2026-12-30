@@ -184,6 +184,7 @@ export function openRouterChatBody(body) {
  *   body: object,
  *   signal: AbortSignal,
  *   env?: NodeJS.ProcessEnv,
+ *   turn?: object | null,
  * }} opts
  */
 export async function handleOpenRouterStream(opts) {
@@ -204,5 +205,6 @@ export async function handleOpenRouterStream(opts) {
       "User-Agent": USER_AGENT,
       "X-Title": "sparkDash",
     },
+    turn: opts.turn || null,
   });
 }

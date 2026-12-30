@@ -10,6 +10,7 @@ Format: version sections are listed newest first.
 ## [Unreleased]
 
 ### Added
+- **Playground keeps generating after the phone sleeps, and restores the reply on wake.** The server caches the turn, Stop still cancels it, and the page reads the finished or still-running job when it becomes visible again. A recovered reply keeps the engine stop reason, including End of turn.
 - **The Campaign table shows Tokens In/Out after Status.** Each row totals the prompt and completion tokens from that campaign's Decode, Prefill, Quality, and Tool Eval jobs. Older saved campaigns are filled from those jobs when the table loads.
 - **Campaign can run a Sprint preset, label a run, and rank several campaigns in one table.** Sprint uses the short quality set and scores the hard slice beside the headline. Archived campaigns stay hidden until Show Archived is on.
 - **Campaign can run Tool Eval against a Playground provider.** The server fills the Tool Eval Bench URL, API key, and OpenCode Go session header from the same hosted-provider credentials Decode uses. The browser sends only the provider id and model.

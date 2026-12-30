@@ -8,8 +8,9 @@ import { pipeline } from "node:stream/promises";
 import { fetch as undiciFetch } from "undici";
 import { LLM_STREAM_AGENT } from "../collectors/LlmStreaming.js";
 import { readEngineDocument } from "./engineInfo.js";
+import { endLiveSse, failTurn, feedTurnBytes, writeLiveSse } from "./turns.js";
 
-const ROUTING_KEYS = new Set(["port", "host", "tls", "modelId", "provider", "sessionId"]);
+const ROUTING_KEYS = new Set(["port", "host", "tls", "modelId", "provider", "sessionId", "turnId"]);
 
 /**
  * @param {string} message
@@ -142,6 +143,7 @@ async function fitOutputBudget(baseUrl, apiKey, engine, payload, signal) {
  *   signal: AbortSignal,
  *   extraHeaders?: Record<string, string>,
  *   dispatcher?: import("undici").Dispatcher,
+ *   turn?: import("./turns.js").PlaygroundTurn | null,
  * }} opts
  */
 export async function proxyChatStream(opts) {
@@ -175,22 +177,42 @@ export async function proxyChatStream(opts) {
   if (!upstream.ok) {
     let text = await upstream.text().catch(() => "");
     if (opts.apiKey) text = text.split(opts.apiKey).join("[redacted]");
-    if (!opts.res.headersSent) {
+    if (!opts.res.headersSent && !opts.res.writableEnded && !opts.res.destroyed) {
       opts.res.status(upstream.status);
       opts.res.setHeader("Content-Type", upstream.headers.get("content-type") || "text/plain; charset=utf-8");
       opts.res.send(text.slice(0, 65536));
     }
+    failTurn(opts.turn, text.slice(0, 2000) || `Inference endpoint returned HTTP ${upstream.status}`);
     return;
   }
   const contentType = upstream.headers.get("content-type") || "";
   if (!contentType.startsWith("text/event-stream") || !upstream.body) {
     throw fail("Inference endpoint did not return an event stream", 502);
   }
-  opts.res.status(200);
-  opts.res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-  opts.res.setHeader("Cache-Control", "no-store");
-  opts.res.setHeader("X-Accel-Buffering", "no");
-  for (const [key, value] of Object.entries(budgetHeaders)) opts.res.setHeader(key, value);
-  if (typeof opts.res.flushHeaders === "function") opts.res.flushHeaders();
-  await pipeline(Readable.fromWeb(upstream.body), opts.res);
+  if (!opts.res.headersSent && !opts.res.writableEnded && !opts.res.destroyed) {
+    opts.res.status(200);
+    opts.res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    opts.res.setHeader("Cache-Control", "no-store");
+    opts.res.setHeader("X-Accel-Buffering", "no");
+    for (const [key, value] of Object.entries(budgetHeaders)) opts.res.setHeader(key, value);
+    if (typeof opts.res.flushHeaders === "function") opts.res.flushHeaders();
+  }
+  if (!opts.turn) {
+    await pipeline(Readable.fromWeb(upstream.body), opts.res);
+    return;
+  }
+  const reader = upstream.body.getReader();
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value) {
+        feedTurnBytes(opts.turn, value);
+        writeLiveSse(opts.res, Buffer.from(value));
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    endLiveSse(opts.res);
+  }
 }

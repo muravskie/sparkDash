@@ -7,6 +7,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { endLiveSse, feedTurnChunk, writeLiveSse } from "./turns.js";
 
 /**
  * @param {string} message
@@ -153,12 +154,13 @@ export function opencodeCliLaunch(env = process.env, io = fs) {
  * @param {import("express").Response} res
  * @param {object} payload
  */
-function writeChunk(res, payload) {
+function writeChunk(res, payload, turn) {
   if (payload === "[DONE]") {
-    res.write("data: [DONE]\n\n");
+    writeLiveSse(res, "data: [DONE]\n\n");
     return;
   }
-  res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  feedTurnChunk(turn, payload);
+  writeLiveSse(res, `data: ${JSON.stringify(payload)}\n\n`);
 }
 
 /**
@@ -169,6 +171,7 @@ function writeChunk(res, payload) {
  *   signal: AbortSignal,
  *   env?: NodeJS.ProcessEnv,
  *   spawnImpl?: typeof spawn,
+ *   turn?: object | null,
  * }} opts
  */
 export async function streamOpencodeCli(opts) {
@@ -196,11 +199,13 @@ export async function streamOpencodeCli(opts) {
   let stderr = "";
   let sawText = false;
   let failed = false;
-  opts.res.status(200);
-  opts.res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-  opts.res.setHeader("Cache-Control", "no-store");
-  opts.res.setHeader("X-Accel-Buffering", "no");
-  if (typeof opts.res.flushHeaders === "function") opts.res.flushHeaders();
+  if (!opts.res.headersSent && !opts.res.writableEnded && !opts.res.destroyed) {
+    opts.res.status(200);
+    opts.res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    opts.res.setHeader("Cache-Control", "no-store");
+    opts.res.setHeader("X-Accel-Buffering", "no");
+    if (typeof opts.res.flushHeaders === "function") opts.res.flushHeaders();
+  }
 
   const onAbort = () => {
     child.kill("SIGTERM");
@@ -229,7 +234,7 @@ export async function streamOpencodeCli(opts) {
       for (const piece of chunksFromOpencodeEvent(event, streamed)) {
         if (piece.error) failed = true;
         else if (piece.choices?.[0]?.delta?.content) sawText = true;
-        writeChunk(opts.res, piece);
+        writeChunk(opts.res, piece, opts.turn);
       }
     }
   });
@@ -242,10 +247,10 @@ export async function streamOpencodeCli(opts) {
   if (opts.signal?.aborted) return;
   if (!sawText && (failed || code !== 0)) {
     const detail = stderr.trim().split("\n").filter(Boolean).pop() || `OpenCode CLI exited ${code}`;
-    writeChunk(opts.res, { error: { message: detail.slice(0, 500) } });
+    writeChunk(opts.res, { error: { message: detail.slice(0, 500) } }, opts.turn);
   } else if (sawText) {
-    writeChunk(opts.res, { choices: [{ delta: {}, finish_reason: "stop" }] });
+    writeChunk(opts.res, { choices: [{ delta: {}, finish_reason: "stop" }] }, opts.turn);
   }
-  writeChunk(opts.res, "[DONE]");
-  opts.res.end();
+  writeChunk(opts.res, "[DONE]", opts.turn);
+  endLiveSse(opts.res);
 }
