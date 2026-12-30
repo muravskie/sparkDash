@@ -176,6 +176,7 @@
     "colQualityScore": "质量",
     "colToolScore": "工具",
     "colStatus": "状态",
+    "colTokens": "输入/输出 Token",
     "colArchive": "归档",
     "archiveRun": "归档组合评测 {{n}}",
     "archivedHidden": "已归档的组合评测已隐藏。勾选“显示已归档”即可查看。",

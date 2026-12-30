@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { startQualityBench } from "../../../api/client";
+import { startQualityBench, startToolEvalRun } from "../../../api/client";
 import { createCampaign, fullSweepConfig } from "./campaign";
 import { campaignClient } from "./campaignClient";
 
 vi.mock("../../../api/client", () => ({
+  fetchToolEvalResult: vi.fn(),
   fetchToolEvalRun: vi.fn(),
   fetchToolEvalRuns: vi.fn(),
   getDecodeBench: vi.fn(),
@@ -64,5 +65,30 @@ describe("campaign quality start", () => {
     expect(body.suite).toBe("sprint");
     expect(body.longSizes).toEqual([]);
     expect(body.categories).not.toContain("long");
+  });
+});
+
+describe("campaign tool eval start", () => {
+  beforeEach(() => {
+    vi.mocked(startToolEvalRun).mockResolvedValue({ run: { id: "t1" } } as Awaited<ReturnType<typeof startToolEvalRun>>);
+  });
+
+  it("asks the server to fill the hosted provider URL and key", async () => {
+    const run = createCampaign({
+      sparkId: "s",
+      port: 8000,
+      modelId: "deepseek-v4.1-flash",
+      provider: "opencode-go",
+      config: fullSweepConfig(),
+      now: 1,
+    });
+    await campaignClient().startToolEval(run);
+    const body = vi.mocked(startToolEvalRun).mock.calls[0][1];
+    expect(body.provider).toBe("opencode-go");
+    expect(body.modelId).toBe("deepseek-v4.1-flash");
+    expect(body.options.model).toBe("deepseek-v4.1-flash");
+    expect(body.options["base-url"]).toBeUndefined();
+    expect(body.options["api-key"]).toBeUndefined();
+    expect(body.useSavedKey).toBe(false);
   });
 });

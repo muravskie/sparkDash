@@ -3,11 +3,12 @@ import { useTranslation } from "react-i18next";
 import { fetchToolEvalResult, fetchToolEvalRun, getDecodeBench, getPrefillBench, getQualityBench } from "../../../api/client";
 import type { DecodeBenchJob, DecodeBenchLevelResult, PrefillBenchJob, PrefillBenchSizeResult, QualityBenchJob, QualityCategory, QualityCategorySummary, ToolEvalRun } from "../../../api/types";
 import { formatContextSize } from "../../../shared/prefillBench.js";
+import { formatTokensCompact } from "../../../shared/tokenFormat.js";
 import { QUALITY_CATEGORIES, QUALITY_CATEGORY_LABELS } from "../../../shared/qualityBench.js";
 import { normalizeToolResult, type NormToolResult } from "../tooleval/normalize";
-import { CAMPAIGN_PROMPT_TYPES, campaignEngine, campaignSectionOpen, campaignTitle, campaignWhen, categoryScorePct, clipChars, decodeCodeAtOne, decodeJsonAtOne, decodeProseAtOne, formatSectionDuration, normalizeCampaignLabel, prefillAt1k, rankColumn, reasoningEffortLabel, rememberCampaignSection, type CampaignRun, type CampaignStage, type CampaignView, type RankMark } from "./campaign";
+import { CAMPAIGN_PROMPT_TYPES, campaignEngine, campaignSectionOpen, campaignTitle, campaignTokensFromJobs, campaignWhen, categoryScorePct, clipChars, decodeCodeAtOne, decodeJsonAtOne, decodeProseAtOne, formatSectionDuration, normalizeCampaignLabel, prefillAt1k, rankColumn, reasoningEffortLabel, rememberCampaignSection, type CampaignRun, type CampaignStage, type CampaignView, type RankMark } from "./campaign";
 import { setBenchArchived, useBenchArchive } from "../sparkdash/benchArchive";
-import { upsertCampaign } from "./campaignStore";
+import { campaignById, upsertCampaign } from "./campaignStore";
 
 interface LoadedJobs {
   decode: DecodeBenchJob | null;
@@ -53,10 +54,10 @@ function useCampaignJobs(run: CampaignRun | null): { jobs: LoadedJobs | null; er
         }
       }
       if (!stop) {
-        setJobs({ decode, prefill, quality, tool: toolWrap, toolDetail });
+        const loaded = { decode, prefill, quality, tool: toolWrap, toolDetail };
+        setJobs(loaded);
         setReady(true);
-        const engine = campaignEngine(run?.engine, quality?.engine?.record);
-        if (run && engine && engine !== run.engine) upsertCampaign({ ...run, engine });
+        if (run) backfillCampaignHeadlines(run, loaded);
       }
     })().catch((err: unknown) => {
       if (!stop) {
@@ -72,6 +73,48 @@ function useCampaignJobs(run: CampaignRun | null): { jobs: LoadedJobs | null; er
 
 function num(value: number | null | undefined): string {
   return value == null || !Number.isFinite(value) ? "—" : value.toFixed(1);
+}
+
+function tokensInOut(tokensIn: number | null | undefined, tokensOut: number | null | undefined): string {
+  if (tokensIn == null && tokensOut == null) return "—";
+  const side = (value: number | null | undefined) => (value == null || !Number.isFinite(value) ? "—" : formatTokensCompact(value));
+  return `${side(tokensIn)} / ${side(tokensOut)}`;
+}
+
+function jobsReadyForTokens(run: CampaignRun, jobs: LoadedJobs | null | undefined): jobs is LoadedJobs {
+  if (!jobs) return false;
+  if (run.jobs.decode && !jobs.decode) return false;
+  if (run.jobs.prefill && !jobs.prefill) return false;
+  if (run.jobs.quality && !jobs.quality) return false;
+  if (run.jobs.toolEval && !jobs.toolDetail && !jobs.tool) return false;
+  return true;
+}
+
+function rosterTokens(run: CampaignRun, jobs: LoadedJobs | null | undefined): { tokensIn: number | null; tokensOut: number | null } {
+  const storedIn = run.headlines.tokensIn;
+  const storedOut = run.headlines.tokensOut;
+  if (typeof storedIn === "number" && Number.isFinite(storedIn) && typeof storedOut === "number" && Number.isFinite(storedOut)) {
+    return { tokensIn: storedIn, tokensOut: storedOut };
+  }
+  if (!jobsReadyForTokens(run, jobs)) return { tokensIn: storedIn ?? null, tokensOut: storedOut ?? null };
+  return campaignTokensFromJobs(jobs);
+}
+
+function backfillCampaignHeadlines(run: CampaignRun, jobs: LoadedJobs) {
+  const current = campaignById(run.id) ?? run;
+  const engine = campaignEngine(current.engine, jobs.quality?.engine?.record);
+  const tokens = jobsReadyForTokens(current, jobs) ? campaignTokensFromJobs(jobs) : { tokensIn: null, tokensOut: null };
+  const nextEngine = engine && engine !== current.engine ? engine : current.engine;
+  const tokensChanged = tokens.tokensIn != null && tokens.tokensOut != null
+    && (current.headlines.tokensIn !== tokens.tokensIn || current.headlines.tokensOut !== tokens.tokensOut);
+  if (nextEngine === current.engine && !tokensChanged) return;
+  upsertCampaign({
+    ...current,
+    engine: nextEngine,
+    headlines: tokensChanged
+      ? { ...current.headlines, tokensIn: tokens.tokensIn, tokensOut: tokens.tokensOut }
+      : current.headlines,
+  });
 }
 
 function delta(a: number | null | undefined, b: number | null | undefined): string {
@@ -496,7 +539,7 @@ function rankName(mark: RankMark | null): string {
   return mark ? `campaign-rank campaign-rank--${mark}` : "";
 }
 
-function CampaignRoster({ runs, ordinals, focusId, onFocus }: { runs: CampaignRun[]; ordinals: readonly number[]; focusId: string; onFocus: (id: string) => void }) {
+function CampaignRoster({ runs, ordinals, focusId, onFocus, jobsById }: { runs: CampaignRun[]; ordinals: readonly number[]; focusId: string; onFocus: (id: string) => void; jobsById: Record<string, { jobs: LoadedJobs | null; ready: boolean }> }) {
   const { t } = useTranslation("benchmarks");
   const archived = useBenchArchive("campaign");
   const code = rankColumn(runs.map((run) => decodeCodeAtOne(run.headlines.decodeLevels)));
@@ -520,6 +563,7 @@ function CampaignRoster({ runs, ordinals, focusId, onFocus }: { runs: CampaignRu
           <th className="bp-num">{t("campaign.colQualityScore")}</th>
           <th className="bp-num">{t("campaign.colToolScore")}</th>
           <th>{t("campaign.colStatus")}</th>
+          <th className="bp-num">{t("campaign.colTokens")}</th>
           <th className="bp-archive">{t("campaign.colArchive")}</th>
         </tr>
       </thead>
@@ -529,6 +573,7 @@ function CampaignRoster({ runs, ordinals, focusId, onFocus }: { runs: CampaignRu
           const label = normalizeCampaignLabel(run.label);
           const engine = run.engine?.trim() || "";
           const status = rosterStatus(t, run);
+          const tokens = rosterTokens(run, jobsById[run.id]?.jobs);
           return (
             <tr key={run.id} className={run.id === focusId ? "is-active" : ""} onClick={() => onFocus(run.id)}>
               <td>{ordinals[index] ?? index + 1}</td>
@@ -542,6 +587,7 @@ function CampaignRoster({ runs, ordinals, focusId, onFocus }: { runs: CampaignRu
               <td className={`bp-num ${rankName(quality[index])}`.trim()}>{num(run.headlines.qualityPct)}</td>
               <td className={`bp-num ${rankName(tool[index])}`.trim()}>{num(run.headlines.toolScore)}</td>
               <td title={status.title}>{status.label}</td>
+              <td className="bp-num">{tokensInOut(tokens.tokensIn, tokens.tokensOut)}</td>
               <td className="bp-archive" onClick={(event) => event.stopPropagation()}>
                 <input
                   type="checkbox"
@@ -701,7 +747,7 @@ export function CampaignMatrix({ runs, ordinals, focusId, onFocus }: { runs: Cam
   return (
     <div>
       {runs.map((run) => <JobSlot key={run.id} run={run} onJobs={onJobs} />)}
-      <CampaignRoster runs={runs} ordinals={numbers} focusId={focusId} onFocus={onFocus} />
+      <CampaignRoster runs={runs} ordinals={numbers} focusId={focusId} onFocus={onFocus} jobsById={loaded} />
       <p className="bench-sheet__hint">{t("campaign.tableHint")}</p>
       {pending ? <p>{t("campaign.loadingResults")}</p> : null}
       <BenchSection sectionId="decode" label={t("campaign.stage.decode")} times={[]} hint={t("campaign.cellDecode")}>

@@ -1,4 +1,5 @@
 import {
+  fetchToolEvalResult,
   fetchToolEvalRun,
   fetchToolEvalRuns,
   getDecodeBench,
@@ -110,18 +111,28 @@ export function campaignClient(): CampaignClient {
       const options: Record<string, unknown> = {
         ...toolEvalOptions(run.config.toolEval.template, toolEvalConcurrency(run.config.toolEval)),
       };
+      if (run.modelId) options.model = run.modelId;
       if (run.host) options["base-url"] = formatLlmBaseUrl({ host: run.host, port: run.port, tls: run.tls });
       const started = await startToolEvalRun(run.sparkId, {
         type: "tool-eval",
         port: run.port,
         options,
-        useSavedKey: run.host ? false : undefined,
+        useSavedKey: run.host || run.provider ? false : undefined,
+        ...(run.provider ? { provider: run.provider, modelId: run.modelId ?? undefined } : {}),
       });
       return started.run.id;
     },
     async pollToolEval(run, id) {
       const { run: job } = await fetchToolEvalRun(run.sparkId, id);
-      return { status: job.status, error: job.exitCode != null && job.exitCode !== 0 ? `exit ${job.exitCode}` : null, job };
+      let result: unknown = null;
+      if (job.status === "completed") {
+        try {
+          result = (await fetchToolEvalResult(run.sparkId, id)).result;
+        } catch {
+          result = null;
+        }
+      }
+      return { status: job.status, error: job.exitCode != null && job.exitCode !== 0 ? `exit ${job.exitCode}` : null, job: { ...job, result } };
     },
   };
 }

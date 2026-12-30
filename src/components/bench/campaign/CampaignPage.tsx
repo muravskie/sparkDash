@@ -323,8 +323,7 @@ function CampaignBody({ target }: { target: BenchTargetProps }) {
           ) : null}
 
           </ConfigSection>
-          <ConfigSection id="config-tool-eval" label={t("campaign.stage.tool-eval")} checked={campaignPartOn(config.toolEval.enabled) && !target.provider}
-            disabled={Boolean(target.provider)}
+          <ConfigSection id="config-tool-eval" label={t("campaign.stage.tool-eval")} checked={campaignPartOn(config.toolEval.enabled)}
             onChecked={(enabled) => edit({ ...config, toolEval: { ...config.toolEval, enabled } })}>
           <label className="bp-field">
             <span className="eyebrow">{t("campaign.toolProfile")}</span>

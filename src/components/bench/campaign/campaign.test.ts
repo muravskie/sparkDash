@@ -26,6 +26,7 @@ import {
   formatSectionDuration,
   fullSweepConfig,
   sprintConfig,
+  campaignTokensFromJobs,
   headlinesFromJobs,
   qualityCategories,
   toolEvalOptions,
@@ -216,6 +217,48 @@ describe("campaign config", () => {
     expect(headlines.prefillTps).toBe(800);
     expect(headlines.qualityPct).toBe(81.5);
     expect(headlines.toolScore).toBe(66);
+    expect(headlines.tokensIn).toBeNull();
+    expect(headlines.tokensOut).toBeNull();
+  });
+
+  it("sums prompt and completion tokens from the child jobs", () => {
+    const tokens = campaignTokensFromJobs({
+      decode: {
+        config: { contextTokens: 0, thinking: true },
+        results: [{
+          concurrency: 1,
+          totalPrefillTokens: 24,
+          totalCompletionTokens: 400,
+          streams: [{ prefillTokens: 24, completionTokens: 400 }],
+        }],
+      },
+      prefill: {
+        results: [{ targetTokens: 1024, promptTokens: 1042, completionTokens: 3, samples: 3 }],
+      },
+      quality: {
+        results: {
+          items: [
+            { promptTokens: 17, completionTokens: 3 },
+            { promptTokens: 40, completionTokens: 12 },
+          ],
+        },
+      },
+      toolDetail: {
+        scenarios: [
+          { raw: { prompt_tokens: 100, completion_tokens: 20 } },
+          { raw: { prompt_tokens: 50, completion_tokens: 10 } },
+        ],
+      },
+    });
+    expect(tokens.tokensIn).toBe(24 + 1042 * 3 + 17 + 40 + 100 + 50);
+    expect(tokens.tokensOut).toBe(400 + 3 * 3 + 3 + 12 + 20 + 10);
+  });
+
+  it("leaves campaign tokens unknown when a present job has no token counts", () => {
+    expect(campaignTokensFromJobs({
+      decode: { results: [{ concurrency: 1, aggregateDecodeTps: 40 }] },
+      quality: { results: { overallPct: 80 } },
+    })).toEqual({ tokensIn: null, tokensOut: null });
   });
 });
 
@@ -233,15 +276,15 @@ describe("campaign runner", () => {
     expect(starts).toBe(0);
   });
 
-  it("skips tool eval when the run targets a hosted provider", async () => {
+  it("runs tool eval when the run targets a hosted provider", async () => {
     const hosted = createCampaign({ sparkId: "s", port: 8000, modelId: "openai/gpt-4o-mini", provider: "openrouter", config: fullSweepConfig(), now: 2 });
     let tool = 0;
     const done = await runCampaign(hosted, client({
       startToolEval: async () => { tool += 1; return "t"; },
     }), { sleep: async () => {}, isStopped: () => false, onUpdate: () => {} });
-    expect(tool).toBe(0);
+    expect(tool).toBe(1);
     expect(done.status).toBe("completed");
-    expect(done.jobs.toolEval).toBeUndefined();
+    expect(done.jobs.toolEval).toBe("t");
     expect(done.provider).toBe("openrouter");
   });
 

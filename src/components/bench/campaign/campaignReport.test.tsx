@@ -4,6 +4,7 @@ import { fetchToolEvalResult, fetchToolEvalRun, getDecodeBench, getPrefillBench,
 import { flush, render } from "../../../testing/render";
 import { createCampaign, fullSweepConfig, type CampaignRun } from "./campaign";
 import { CampaignMatrix, CampaignReport } from "./campaignReport";
+import { listCampaigns, upsertCampaign } from "./campaignStore";
 import { resetBenchArchive, setBenchArchived } from "../sparkdash/benchArchive";
 
 vi.mock("../../../api/client", () => ({
@@ -53,18 +54,24 @@ describe("Campaign table", () => {
         meanDecodeTps: 9,
         meanTtftMs: 100,
         error: null,
+        totalPrefillTokens: 100,
+        totalCompletionTokens: 40,
+        streams: [{ prefillTokens: 100, completionTokens: 40 }],
       }],
       startedAt: 0,
       completedAt: 1000,
     }) as never);
     vi.mocked(getPrefillBench).mockImplementation(async (_spark, benchId) => ({
-      results: [{ targetTokens: 1024, prefillTps: String(benchId).endsWith("new") ? 500 : 400, ttftMs: 50, error: null }],
+      results: [{ targetTokens: 1024, prefillTps: String(benchId).endsWith("new") ? 500 : 400, ttftMs: 50, error: null, promptTokens: 1024, completionTokens: 3, samples: 1 }],
       startedAt: 0,
       completedAt: 2000,
     }) as never);
     vi.mocked(getQualityBench).mockImplementation(async () => ({
       config: { longSizes: [131072] },
-      results: { categories: { arith: { passed: 3, total: 4, scored: 4, pct: 75, errors: 0, meanCompletionTokens: 1, hitMaxTokens: 0 } } },
+      results: {
+        categories: { arith: { passed: 3, total: 4, scored: 4, pct: 75, errors: 0, meanCompletionTokens: 1, hitMaxTokens: 0 } },
+        items: [{ promptTokens: 20, completionTokens: 5 }],
+      },
       startedAt: 0,
       completedAt: 3000,
     }) as never);
@@ -72,7 +79,7 @@ describe("Campaign table", () => {
       run: { summary: { finalScore: 66, rating: "ok", deployability: 1, responsiveness: 2, counts: { pass: 3, partial: 1, fail: 0, other: 0 } }, startedAt: 0, finishedAt: 4000 },
     }) as never);
     vi.mocked(fetchToolEvalResult).mockImplementation(async () => ({
-      result: { scores: { categories: { A: { name: "Tool selection", percent: 80 } } } },
+      result: { scores: { categories: { A: { name: "Tool selection", percent: 80 } }, scenario_results: [{ scenario_id: "TC-01", status: "pass", prompt_tokens: 50, completion_tokens: 10 }] } },
     }) as never);
   });
 
@@ -89,7 +96,11 @@ describe("Campaign table", () => {
     expect(text).toContain("Prose ×1");
     expect(text).toContain("JSON ×1");
     expect(text).toContain("Archive");
+    expect(text).toContain("Tokens In/Out");
     expect(text).toContain("Prefill 1k");
+    const headers = [...container.querySelectorAll(".campaign-roster thead th")].map((node) => node.textContent);
+    expect(headers.slice(headers.indexOf("Status"), headers.indexOf("Status") + 3)).toEqual(["Status", "Tokens In/Out", "Archive"]);
+    expect(text).toContain("1,194 / 58");
     expect(text).toContain("12.0");
     expect(text).toContain("22.0");
     expect(text).toContain("11.0");
@@ -139,6 +150,18 @@ describe("Campaign table", () => {
     expect(heads.slice(0, 1)).toEqual(["2"]);
     expect([...container.querySelectorAll(".campaign-roster tbody tr")].map((row) => row.textContent).join(" ")).not.toContain("old");
     expect(container.querySelector(".campaign-roster tbody")?.textContent).toContain("new");
+  });
+
+  it("backfills Tokens In/Out onto a saved campaign from its child jobs", async () => {
+    const run = campaign(1_000, "old");
+    upsertCampaign(run);
+    expect(listCampaigns()[0]?.headlines.tokensIn ?? null).toBeNull();
+    const { container } = render(<CampaignMatrix runs={[run]} focusId={run.id} onFocus={() => {}} />);
+    await flush();
+    await flush();
+    expect(container.querySelector(".campaign-roster tbody")?.textContent).toContain("1,194 / 58");
+    expect(listCampaigns()[0]?.headlines.tokensIn).toBe(1194);
+    expect(listCampaigns()[0]?.headlines.tokensOut).toBe(58);
   });
 
   it("makes the detailed sections collapsible", async () => {

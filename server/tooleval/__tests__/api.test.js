@@ -19,7 +19,7 @@ async function freePort() {
   return port;
 }
 
-async function startServer(t) {
+async function startServer(t, extraEnv = {}) {
   const tmp = await mkdtemp(path.join(os.tmpdir(), "sparkdash-te-"));
   fs.writeFileSync(path.join(tmp, "sparks.json"), "[]\n");
   installFakeTool(tmp);
@@ -45,6 +45,7 @@ async function startServer(t) {
       LLM_LAUNCHERS_JSON_PATH: path.join(tmp, "llm-launchers.json"),
       TOOL_EVAL_RUNS_PATH: path.join(tmp, "tool-eval-runs.json"),
       TOOL_EVAL_RESULTS_DIR: path.join(tmp, "tool-eval-results"),
+      ...extraEnv,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -168,4 +169,92 @@ test("Tool Eval over HTTP: spec, status, preview, validation, a streamed run, it
   assert.equal((await api(port, `${base}/runs/${rid}`, { method: "DELETE" })).status, 200);
   assert.equal((await api(port, `${base}/runs/${rid}`)).status, 404);
   assert.equal((await api(port, `${base}/runs/not-a-run-id`)).status, 404);
+});
+
+test("Tool Eval fills a Playground provider URL, key, and OpenCode Go session header on the server", async (t) => {
+  const { port } = await startServer(t, {
+    OPENCODE_GO_API_KEY: "go-teb-http",
+    OPENCODE_GO_BASE_URL: "https://opencode.ai/inference/go",
+    OPENCODE_DB: "/no/such/opencode.db",
+    OPENCODE_GO_AUTH_FILE: "/no/such/auth.json",
+  });
+  const created = await api(port, "/api/sparks", {
+    method: "POST",
+    body: JSON.stringify({ id: "alpha", name: "alpha", lanIp: "127.0.0.1", isLocal: true, ssh: { host: "127.0.0.1", user: os.userInfo().username, auth: "key" } }),
+  });
+  assert.equal(created.status, 200);
+  const base = "/api/sparks/alpha/tool-eval";
+
+  const missingModel = await api(port, `${base}/preview`, {
+    method: "POST",
+    body: JSON.stringify({ type: "tool-eval", provider: "opencode-go", options: { short: true } }),
+  });
+  assert.equal(missingModel.status, 400);
+
+  const nonChat = await api(port, `${base}/preview`, {
+    method: "POST",
+    body: JSON.stringify({ type: "tool-eval", provider: "opencode-go", modelId: "claude-haiku-5-5", options: { short: true } }),
+  });
+  assert.equal(nonChat.status, 400);
+  assert.match(nonChat.body.error, /chat-completions/);
+
+  const prev = await api(port, `${base}/preview`, {
+    method: "POST",
+    body: JSON.stringify({
+      type: "tool-eval",
+      provider: "opencode-go",
+      modelId: "deepseek-v4.1-flash",
+      options: { short: true, "base-url": "https://evil.example", "api-key": "client-should-not-win" },
+    }),
+  });
+  assert.equal(prev.status, 200);
+  assert.match(prev.body.command, /--base-url https:\/\/opencode.ai\/inference\/go/);
+  assert.match(prev.body.command, /--model deepseek-v4.1-flash/);
+  assert.match(prev.body.command, /--session-header x-opencode-session/);
+  assert.doesNotMatch(prev.body.command, /evil\.example/);
+  assert.ok(!JSON.stringify(prev.body).includes("go-teb-http"));
+  assert.ok(!JSON.stringify(prev.body).includes("client-should-not-win"));
+  assert.equal(prev.body.usesSavedKey, false);
+
+  const start = await api(port, `${base}/runs`, {
+    method: "POST",
+    body: JSON.stringify({
+      type: "tool-eval",
+      provider: "opencode-go",
+      modelId: "deepseek-v4.1-flash",
+      options: { short: true, label: "hosted" },
+    }),
+  });
+  assert.equal(start.status, 202);
+  assert.equal(start.body.run.baseUrl, "https://opencode.ai/inference/go");
+  assert.equal(start.body.run.model, "deepseek-v4.1-flash");
+  assert.ok(!JSON.stringify(start.body).includes("go-teb-http"));
+
+  const done = await until(async () => {
+    const s = await api(port, `${base}/runs/${start.body.run.id}/stream?lineSince=0&eventSince=0`);
+    return s.body.live?.job?.status === "completed" ? s.body : null;
+  });
+  assert.ok(done.live.lines.some((l) => l.text === `got-key:${"go-teb-http".length}`));
+  assert.ok(done.live.lines.some((l) => String(l.text).includes("got-headers:") && String(l.text).includes("User-Agent=sparkdash/1.0")));
+  assert.ok(done.live.lines.some((l) => String(l.text).includes("--session-header x-opencode-session")));
+});
+
+test("Tool Eval refuses a Playground provider run when the hosted key is missing", async (t) => {
+  const { port } = await startServer(t, {
+    OPENCODE_GO_API_KEY: "",
+    OPENCODE_API_KEY: "",
+    OPENCODE_DB: "/no/such/opencode.db",
+    OPENCODE_GO_AUTH_FILE: "/no/such/auth.json",
+  });
+  const created = await api(port, "/api/sparks", {
+    method: "POST",
+    body: JSON.stringify({ id: "alpha", name: "alpha", lanIp: "127.0.0.1", isLocal: true, ssh: { host: "127.0.0.1", user: os.userInfo().username, auth: "key" } }),
+  });
+  assert.equal(created.status, 200);
+  const refused = await api(port, "/api/sparks/alpha/tool-eval/runs", {
+    method: "POST",
+    body: JSON.stringify({ type: "tool-eval", provider: "opencode-go", modelId: "deepseek-v4.1-flash", options: { short: true } }),
+  });
+  assert.equal(refused.status, 503);
+  assert.match(refused.body.error, /OpenCode/);
 });

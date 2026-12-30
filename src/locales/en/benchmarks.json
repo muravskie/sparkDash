@@ -176,6 +176,7 @@
     "colQualityScore": "Quality",
     "colToolScore": "Tool",
     "colStatus": "Status",
+    "colTokens": "Tokens In/Out",
     "colArchive": "Archive",
     "archiveRun": "Archive campaign {{n}}",
     "archivedHidden": "Archived campaigns are hidden. Check Show Archived to see them.",

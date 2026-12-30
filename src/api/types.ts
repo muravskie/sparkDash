@@ -2868,6 +2868,9 @@ export interface ToolEvalRunRequest {
   port?: number;
   useSavedKey?: boolean;
   dryRun?: boolean;
+  /** Playground provider id. The server fills the Tool Eval URL, key, and headers. */
+  provider?: string;
+  modelId?: string;
 }
 
 export interface ToolEvalPreviewResponse {

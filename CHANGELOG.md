@@ -10,7 +10,9 @@ Format: version sections are listed newest first.
 ## [Unreleased]
 
 ### Added
-- **Campaign can run a Sprint preset, label a run, and rank several campaigns in one table.** Sprint uses the short quality set, scores the hard slice beside the headline, and skips Tool Eval on a hosted provider. Archived campaigns stay hidden until Show Archived is on.
+- **The Campaign table shows Tokens In/Out after Status.** Each row totals the prompt and completion tokens from that campaign's Decode, Prefill, Quality, and Tool Eval jobs. Older saved campaigns are filled from those jobs when the table loads.
+- **Campaign can run a Sprint preset, label a run, and rank several campaigns in one table.** Sprint uses the short quality set and scores the hard slice beside the headline. Archived campaigns stay hidden until Show Archived is on.
+- **Campaign can run Tool Eval against a Playground provider.** The server fills the Tool Eval Bench URL, API key, and OpenCode Go session header from the same hosted-provider credentials Decode uses. The browser sends only the provider id and model.
 - **Saved benchmark runs can be archived.** Decode, Prefill, Quality, and Tool Eval history hide archived rows until Show Archived is on. The archive lives in the browser.
 - **Quality has a Sprint suite.** Tokenizer and Follow run in full, the other generation categories run a short slice, and a hard MATH / MMLU-Pro / Track slice is scored beside the headline.
 - **Decode and Quality can send a reasoning effort while thinking is on.** Empty leaves the model default. Thinking-off requests stay at effort 0 so the extra field cannot turn reasoning back on.
@@ -37,6 +39,7 @@ Format: version sections are listed newest first.
 - **Tool Eval names the probed engine on the run and the share card.** When the result has a backend but no version, the server probes the served port and the card chip uses that engine name.
 
 ### Changed
+- **Campaign Tool Eval stays available when the target is a hosted provider.** The Tool Eval checkbox is no longer locked off for OpenCode Go, OpenCode, or OpenRouter.
 - **Campaign categories have include checkboxes.** Decode, Prefill, Quality, Long-context recall, and Tool Eval can each be left out of a run. Unchecked Long-context recall, or no selected recall size, skips the recall test. Those category titles also sit a little lower, by half the title font size.
 - **Campaign long-context recall sizes can be turned off.** Clicking a selected size clears it. With none selected, the campaign skips the recall test.
 - **Decode and Prefill comparisons stay on the result rows.** A second bar shows the other run, and a red asterisk names temperature, thinking, or effort differences instead of refusing the pair.

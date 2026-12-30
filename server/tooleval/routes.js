@@ -4,6 +4,7 @@ import { ALLOWED_EXTRAS, installCommandLine, runDirRef } from "./commands.js";
 import { isValidRunId, newRunId } from "./ToolEvalStore.js";
 import { publicSpec } from "./spec.js";
 import { proxyToolEvalUi, uiPrefix } from "./uiProxy.js";
+import { toolEvalPlaygroundOptions } from "./playgroundTarget.js";
 
 /** Benchmark pages served by the tool-eval-bench engine. */
 export const TOOL_EVAL_TYPES = {
@@ -55,7 +56,7 @@ export function registerToolEvalRoutes(app, { registry, manager, store, allowRun
   };
 
   /** Validate a request body into { type, built, port } or send a 400. */
-  const prepare = (req, res, spark, { forPreview = false } = {}) => {
+  const prepare = async (req, res, spark, { forPreview = false } = {}) => {
     const body = req.body || {};
     const type = typeof body.type === "string" ? body.type : "tool-eval";
     if (!(type in TOOL_EVAL_TYPES)) {
@@ -66,9 +67,21 @@ export function registerToolEvalRoutes(app, { registry, manager, store, allowRun
     const options = { ...(body.options && typeof body.options === "object" ? body.options : {}) };
     if (typeof body.extraArgs === "string" && body.extraArgs.trim()) options.extra = splitExtraArgs(body.extraArgs);
     else if (Array.isArray(body.extra)) options.extra = body.extra;
+    const playgroundProvider = typeof body.provider === "string" ? body.provider.trim() : "";
+    if (playgroundProvider) {
+      const modelId = typeof body.modelId === "string" && body.modelId.trim()
+        ? body.modelId.trim()
+        : (typeof options.model === "string" ? options.model.trim() : "");
+      try {
+        Object.assign(options, await toolEvalPlaygroundOptions(playgroundProvider, modelId));
+      } catch (err) {
+        res.status(err.status || 400).json({ error: err.message || "Could not resolve the hosted provider" });
+        return null;
+      }
+    }
     // The saved key belongs to this Spark's own server: never to a custom URL or a named provider.
-    const providerSet = typeof options.provider === "string" && options.provider.trim() !== "";
-    const savedApiKey = body.useSavedKey === false || providerSet || !mayUseSavedKey(options["base-url"]) ? null : registry.getLlmApiKey?.(spark.id, port) ?? null;
+    const providerSet = playgroundProvider !== "" || (typeof options.provider === "string" && options.provider.trim() !== "");
+    const savedApiKey = playgroundProvider || body.useSavedKey === false || providerSet || !mayUseSavedKey(options["base-url"]) ? null : registry.getLlmApiKey?.(spark.id, port) ?? null;
     const built = buildToolEvalArgs(options, {
       defaultBaseUrl: `http://127.0.0.1:${port}`,
       savedApiKey,
@@ -184,7 +197,7 @@ export function registerToolEvalRoutes(app, { registry, manager, store, allowRun
   app.post(`${base}/preview`, async (req, res) => {
     const spark = sparkOr404(req, res);
     if (!spark) return;
-    const prepared = prepare(req, res, spark, { forPreview: true });
+    const prepared = await prepare(req, res, spark, { forPreview: true });
     if (!prepared) return;
     const out = { ok: true, command: prepared.built.display, port: prepared.port, usesSavedKey: prepared.usedSavedKey };
     if (req.body?.dryRun === true) {
@@ -224,7 +237,7 @@ export function registerToolEvalRoutes(app, { registry, manager, store, allowRun
     const spark = sparkOr404(req, res);
     if (!spark) return;
     if (!allowRun(principalKey(req))) return rejectLimited(res, "Too many requests; try again shortly");
-    const prepared = prepare(req, res, spark);
+    const prepared = await prepare(req, res, spark);
     if (!prepared) return;
     const id = newRunId();
     const resultRef = `${runDirRef(id)}/result.json`;
