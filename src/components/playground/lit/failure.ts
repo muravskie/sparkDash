@@ -2,9 +2,26 @@
 export interface RequestFailure {
   title: string;
   summary: string;
-  /** Text returned by the model server, unchanged. */
+  /** Text returned by the model server, or the browser error, unchanged. */
   detail: string;
   status: number | null;
+}
+
+/** Extra context for a browser or network drop, such as a phone sleeping mid-reply. */
+export interface FailureContext {
+  pageHidden?: boolean;
+}
+
+const BROWSER_NETWORK_FAILURE = /^(load failed|failed to fetch|fetch failed|networkerror when attempting to fetch resource\.?|network request failed|the internet connection appears to be offline\.?)$/i;
+
+/** Safari reports `Load failed`; Chrome reports `Failed to fetch`. Neither is an engine refusal. */
+export function isBrowserNetworkFailure(detail: string, status: number | null = null): boolean {
+  if (status != null) return false;
+  return BROWSER_NETWORK_FAILURE.test(detail.replace(/\s+/g, ' ').trim());
+}
+
+export function failureDetailLabel(failure: RequestFailure): 'Browser' | 'Engine' {
+  return isBrowserNetworkFailure(failure.detail, failure.status) ? 'Browser' : 'Engine';
 }
 
 export function validFailure(value: unknown): value is RequestFailure | undefined {
@@ -21,9 +38,30 @@ export function validFailure(value: unknown): value is RequestFailure | undefine
  * Plain-language account of a failed request. `detail` is the engine text.
  * `phase` is `refused` when nothing was generated, `partial` when a reply had already started.
  */
-export function describeRequestFailure(detail: string, status: number | null, phase: 'refused' | 'partial'): RequestFailure {
+export function describeRequestFailure(detail: string, status: number | null, phase: 'refused' | 'partial', context: FailureContext = {}): RequestFailure {
   const engine = detail.replace(/\s+/g, ' ').trim().slice(0, 2000) || 'The model server did not explain the failure.';
   const http = status == null ? '' : ` HTTP ${status}.`;
+  if (isBrowserNetworkFailure(engine, status)) {
+    const slept = context.pageHidden === true;
+    if (phase === 'partial') {
+      return {
+        title: 'Reply interrupted',
+        summary: slept
+          ? 'The phone or browser went to sleep, or the page was hidden, and the connection dropped after generation had started. Partial output is kept.'
+          : 'The browser lost the connection after generation had started. Partial output is kept.',
+        detail: engine,
+        status,
+      };
+    }
+    return {
+      title: 'Connection lost',
+      summary: slept
+        ? 'The phone or browser went to sleep, or the page was hidden, and the connection dropped before a reply started.'
+        : 'The browser lost the connection before a reply started.',
+      detail: engine,
+      status,
+    };
+  }
   if (phase === 'partial') {
     return {
       title: 'Reply failed',
@@ -72,11 +110,11 @@ export function describeRequestFailure(detail: string, status: number | null, ph
   };
 }
 
-/** A thrown `RequestFailure` stays as it is. Any other error becomes a refusal. */
-export function asRequestFailure(err: unknown): RequestFailure {
+/** A thrown `RequestFailure` stays as it is. Any other error is classified with `phase`. */
+export function asRequestFailure(err: unknown, phase: 'refused' | 'partial' = 'refused', context: FailureContext = {}): RequestFailure {
   if (validFailure(err) && err) return err;
   const message = err instanceof Error ? err.message : String(err);
-  return describeRequestFailure(message, null, 'refused');
+  return describeRequestFailure(message, null, phase, context);
 }
 
 /** Read an OpenAI-style error body. The engine message is kept as `detail`. */

@@ -24,6 +24,7 @@ Format: version sections are listed newest first.
 - **Playground Prompt runs show an attached filename as the user prompt.** A file-only send such as `2D_Genetic_algorithm.md` already titles the conversation picker; the Prompt runs table now uses that same title, including older rows whose typed prompt was empty.
 
 ### Fixed
+- **Playground treats Safari `Load failed` as a browser connection drop.** A mid-reply drop is labelled Reply interrupted, a sleep or hidden page is named in the summary, and the detail line says Browser instead of Engine.
 - **OpenCode Go model lists show the live monthly allowance.** Reload reads each model's Go limit from the models API, so DeepSeek V4.1 Flash 1214 is $100 and GLM-5.3 is $200 on the $10 plan. The figure is how far that model would stretch if used alone; paid Go models share one allowance.
 - **Decode and Prefill comparison helpers no longer share a module name with the compare panel.** `throughputCompare.ts` sat beside `ThroughputCompare.tsx`, which a case-insensitive filesystem can resolve to the wrong file.
 - **Prefill and Quality long-context runs can use the advertised window.** A 256k size on a 256k model is shortened by the reply reserve instead of being skipped, and a context-overflow error retries with a smaller prompt.

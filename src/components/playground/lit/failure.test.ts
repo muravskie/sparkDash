@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeRequestFailure, validFailure } from "./failure";
+import { asRequestFailure, describeRequestFailure, failureDetailLabel, isBrowserNetworkFailure, validFailure } from "./failure";
 import { parseConversations } from "./conversations";
 import { defaults } from "./types";
 
@@ -21,6 +21,23 @@ describe("request failure diagnostics", () => {
     expect(describeRequestFailure("the prompt exceeds the context length", 422, "refused").title).toBe("Prompt does not fit");
     expect(describeRequestFailure("payload too large", 413, "refused").title).toBe("Request is too large");
     expect(describeRequestFailure("connection reset", null, "partial").title).toBe("Reply failed");
+  });
+
+  it("treats Safari Load failed as a browser drop, including after tokens arrived", () => {
+    expect(isBrowserNetworkFailure("Load failed")).toBe(true);
+    expect(isBrowserNetworkFailure("Failed to fetch")).toBe(true);
+    const before = describeRequestFailure("Load failed", null, "refused");
+    expect(before.title).toBe("Connection lost");
+    expect(before.summary).toContain("before a reply started");
+    expect(before.summary).not.toContain("model server rejected");
+    expect(failureDetailLabel(before)).toBe("Browser");
+    const during = asRequestFailure(new TypeError("Load failed"), "partial");
+    expect(during.title).toBe("Reply interrupted");
+    expect(during.summary).toContain("Partial output is kept");
+    expect(during.detail).toBe("Load failed");
+    expect(validFailure(during)).toBe(true);
+    const slept = describeRequestFailure("Load failed", null, "partial", { pageHidden: true });
+    expect(slept.summary).toContain("went to sleep");
   });
 
   it("keeps a saved diagnostic on the turn", () => {

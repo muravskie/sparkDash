@@ -4,7 +4,7 @@ import {LightElement} from './base';
 import {ChatStreamReducer, readChatStream, type TurnState} from './stream';
 import type {Model} from './model';
 import {attachmentPromptText, attachmentWithinLimits, formatAttachmentSize, messageTitle, messagesForHistory, readAttachment, redactRequest} from './attachments';
-import {asRequestFailure, describeRequestFailure, failureFromResponse, type RequestFailure} from './failure';
+import {asRequestFailure, describeRequestFailure, failureDetailLabel, failureFromResponse, type RequestFailure} from './failure';
 import {defaults, MAX_TOKEN_CHOICES, MAX_OUTPUT_TOKENS, MAX_RESPONSE_CHARS, normalizeSetup, type Attachment, type Message, type Setup, type ToolCall} from './types';
 import {buildRequest} from './request';
 import {importChatRequest} from './import';
@@ -152,6 +152,11 @@ export class Playground extends LightElement {
   private deletedReplayTurns = new Set<string>();
   private replayTimer: ReturnType<typeof setInterval> | null = null;
   private follow = true;
+  /** True when the page was hidden during the current request, such as a phone sleep. */
+  private requestWentHidden = false;
+  private onVisibility = () => {
+    if (document.visibilityState === 'hidden' && (this.busy || this.replayBusy)) this.requestWentHidden = true;
+  };
 
   constructor() {
     super();
@@ -263,8 +268,12 @@ export class Playground extends LightElement {
       this.deletedReplayIds = new Set(deleted.ids);
       this.deletedReplayTurns = new Set(deleted.turns);
     } catch { /* a damaged delete list only risks restoring a removed prompt */ }
+    document.addEventListener('visibilitychange', this.onVisibility);
   }
-  disconnectedCallback() {super.disconnectedCallback(); this.stopTokenWatch(); this.controller?.abort(); this.stopReplayBatch(); if (this.replayTimer) clearInterval(this.replayTimer); this.defaultsRequest?.abort(); if (this.copyTimer) clearTimeout(this.copyTimer);}
+  disconnectedCallback() {super.disconnectedCallback(); document.removeEventListener('visibilitychange', this.onVisibility); this.stopTokenWatch(); this.controller?.abort(); this.stopReplayBatch(); if (this.replayTimer) clearInterval(this.replayTimer); this.defaultsRequest?.abort(); if (this.copyTimer) clearTimeout(this.copyTimer);}
+  private replyStarted(state: { content: string; reasoning?: string; toolCalls: unknown[] }) {
+    return !!(state.content || state.reasoning || state.toolCalls.length);
+  }
   protected updated(changed: PropertyValues) {
     if (changed.has('model') && ((changed.get('model') as Model | undefined)?.id !== this.model?.id || (changed.get('model') as Model | undefined)?.healthy !== this.model?.healthy)) void this.loadGenerationDefaults();
     if (changed.has('model')) {
@@ -654,6 +663,7 @@ export class Playground extends LightElement {
     const cap = Math.max(1, Math.min(this.replayConcurrency || this.replayLimit, this.replayLimit));
     const controller = this.replayBatchController = new AbortController();
     this.replayBusy = true; this.replayNotice = '';
+    this.requestWentHidden = document.visibilityState === 'hidden';
     this.replaySpanStart = Date.now();
     this.lastExternalSampleAt = 0;
     this.openGenerationSpan = true;
@@ -684,7 +694,8 @@ export class Playground extends LightElement {
           this.updateReplayRun(run.id, result);
         } catch (err) {
           const cancelled = request.signal.aborted;
-          this.updateReplayRun(run.id, {status: cancelled ? 'cancelled' : 'failed', result: cancelled ? 'Cancelled' : (err instanceof Error ? err.message : String(err)).slice(0, 240)});
+          const reported = asRequestFailure(err, 'partial', { pageHidden: this.requestWentHidden });
+          this.updateReplayRun(run.id, {status: cancelled ? 'cancelled' : 'failed', result: cancelled ? 'Cancelled' : `${reported.title}. ${reported.detail}`.slice(0, 240)});
         } finally {
           this.replayProgress.delete(run.id);
           controller.signal.removeEventListener('abort', abort);
@@ -817,7 +828,7 @@ export class Playground extends LightElement {
   private renderFailure(message: Message) {
     const failure = message.failure;
     if (!failure) return nothing;
-    return html`<div class="request-failure" role="alert"><strong>${failure.title}</strong><p>${failure.summary}</p><p class="request-failure-detail"><span>Engine</span> ${failure.detail}</p>${failure.status == null ? nothing : html`<p class="request-failure-detail"><span>HTTP</span> ${failure.status}</p>`}</div>`;
+    return html`<div class="request-failure" role="alert"><strong>${failure.title}</strong><p>${failure.summary}</p><p class="request-failure-detail"><span>${failureDetailLabel(failure)}</span> ${failure.detail}</p>${failure.status == null ? nothing : html`<p class="request-failure-detail"><span>HTTP</span> ${failure.status}</p>`}</div>`;
   }
   private renderMessageBody(m: Message, index: number) {
     const live = this.busy && m.role === 'assistant' && m === this.messages[this.messages.length - 1];
@@ -920,6 +931,7 @@ export class Playground extends LightElement {
     this.liveToolNames = '';
     this.sync(conversationId, conversation, true);
     this.persist(conversationId);
+    this.requestWentHidden = document.visibilityState === 'hidden';
     const reducer = new ChatStreamReducer();
     const clock = new TurnClock(performance.now());
     this.startTokenWatch();
@@ -972,7 +984,7 @@ export class Playground extends LightElement {
         }
         clock.observe(chunk, arrival);
         reducer.feed(chunk);
-        if (reducer.state.error) throw describeRequestFailure(reducer.state.error.message, null, reducer.state.content || reducer.state.reasoning || reducer.state.toolCalls.length ? 'partial' : 'refused');
+        if (reducer.state.error) throw describeRequestFailure(reducer.state.error.message, null, this.replyStarted(reducer.state) ? 'partial' : 'refused');
         if (performance.now() - lastYield >= STREAM_YIELD_MS) {
           // A burst stays in microtasks until we yield, so paint and return to the browser together.
           publish();
@@ -980,13 +992,14 @@ export class Playground extends LightElement {
         } else schedulePublish();
       }
       if (controller.signal.aborted) assistant.interrupted = true;
-      else if (!reducer.state.finish) throw describeRequestFailure('The stream ended before the model server reported that the reply was finished.', null, reducer.state.content || reducer.state.reasoning || reducer.state.toolCalls.length ? 'partial' : 'refused');
+      else if (!reducer.state.finish) throw describeRequestFailure('The stream ended before the model server reported that the reply was finished.', null, this.replyStarted(reducer.state) ? 'partial' : 'refused');
     } catch (err) {
-      const reported = asRequestFailure(err);
+      const started = this.replyStarted(reducer.state);
+      const reported = asRequestFailure(err, started ? 'partial' : 'refused', { pageHidden: this.requestWentHidden });
       if (controller.signal.aborted) assistant.interrupted = true;
       else {
         failure = reported;
-        if (reducer.state.content || reducer.state.reasoning || reducer.state.toolCalls.length) assistant.failure = reported;
+        if (started) assistant.failure = reported;
         else rejectWithoutReply = true;
         if (this.controller === controller) this.error = `${reported.title}. ${reported.summary}`;
       }
