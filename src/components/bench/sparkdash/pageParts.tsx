@@ -117,6 +117,9 @@ export function HistoryTable({
   busy,
   archiveKind,
   showArchived = false,
+  modeHeader,
+  codeHeader,
+  proseHeader,
 }: {
   rows: readonly HistoryRow[];
   activeId: string | null;
@@ -131,6 +134,9 @@ export function HistoryTable({
   busy: boolean;
   archiveKind: BenchArchiveKind;
   showArchived?: boolean;
+  modeHeader?: string;
+  codeHeader?: string;
+  proseHeader?: string;
 }) {
   const { t } = useTranslation("benchmarks");
   const archived = useBenchArchive(archiveKind);
@@ -144,7 +150,15 @@ export function HistoryTable({
             <th>{t("history.date")}</th>
             <th>{labelHeader}</th>
             <th className="bp-model">{t("history.model")}</th>
-            <th className="bp-num">{t("history.result")}</th>
+            {modeHeader ? <th>{modeHeader}</th> : null}
+            {codeHeader && proseHeader ? (
+              <>
+                <th className="bp-num">{codeHeader}</th>
+                <th className="bp-num">{proseHeader}</th>
+              </>
+            ) : (
+              <th className="bp-num">{t("history.result")}</th>
+            )}
             <th className="bp-archive">{t("history.archive")}</th>
             <th aria-label={t("history.actions")} />
           </tr>
@@ -163,10 +177,23 @@ export function HistoryTable({
                 {r.model ?? "—"}
                 {r.port != null ? <small> :{r.port}</small> : null}
               </td>
-              <td className="bp-num">
-                <strong>{r.headline}</strong>
-                {r.detail ? <small>{r.detail}</small> : null}
-              </td>
+              {modeHeader ? <td className="bp-nowrap">{r.mode ?? "—"}</td> : null}
+              {codeHeader && proseHeader ? (
+                <>
+                  <td className="bp-num">
+                    <strong>{r.code ?? "—"}</strong>
+                    {r.detail ? <small>{r.detail}</small> : null}
+                  </td>
+                  <td className="bp-num">
+                    <strong>{r.prose ?? "—"}</strong>
+                  </td>
+                </>
+              ) : (
+                <td className="bp-num">
+                  <strong>{r.headline}</strong>
+                  {r.detail ? <small>{r.detail}</small> : null}
+                </td>
+              )}
               <td className="bp-archive">
                 <input
                   type="checkbox"

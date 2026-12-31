@@ -101,6 +101,7 @@
     "gatePass": "通过",
     "gateFail": "未通过",
     "receipt": "回执",
+    "mode": "模式",
     "protocol5Cell": "Protocol 5",
     "sweepCell": "扫描",
     "on": "开",

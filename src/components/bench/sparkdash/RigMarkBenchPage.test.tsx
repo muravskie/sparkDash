@@ -99,6 +99,13 @@ function job(overrides: Partial<RigMarkBenchJob> = {}): RigMarkBenchJob {
           outputTokens: [20, 21, 22, 23, 24],
           flagRejected: true,
         },
+        prose: {
+          decodeTps: { median: 104.1, minimum: 88, maximum: 119 },
+          timeToLastOutputSeconds: { median: 2.4, minimum: 2.2, maximum: 2.6 },
+          gate: { passed: 5, total: 5 },
+          outputTokens: [20, 21, 22, 23, 24],
+          flagRejected: false,
+        },
       },
       samples: [{
         kind: "code",
@@ -215,5 +222,27 @@ describe("RigMarkBenchPage", () => {
     expect(banner?.textContent).toContain("HTTP 400 unknown field reasoning_effort");
     expect(container.textContent).toContain("Protocol 5");
     expect(container.textContent).toContain("flags rejected");
+  });
+
+  it("lists history Code and Prose with a compact Mode and no trial subline", async () => {
+    vi.mocked(listRigMarkBench).mockResolvedValue({ active: null, last: job(), history: [job()], defaults });
+    const { container } = render(<RigMarkBenchPage spark={makeSpark("spark-1")} />);
+    await flush();
+    const history = [...container.querySelectorAll(".bp-table")].at(-1);
+    const headers = [...(history?.querySelectorAll("th") ?? [])].map((cell) => cell.textContent);
+    expect(headers).toEqual(expect.arrayContaining(["Mode", "Code", "Prose"]));
+    expect(history?.textContent).toContain("on · low · 0 · 8,192");
+    expect(history?.textContent).toContain("40.0 tok/s");
+    expect(history?.textContent).toContain("104.1 tok/s");
+    expect(history?.textContent).not.toContain("trial sparkdash-fixture-trial");
+  });
+
+  it("left-aligns the results table headers with the lane values", async () => {
+    vi.mocked(listRigMarkBench).mockResolvedValue({ active: null, last: job(), history: [job()], defaults });
+    const { container } = render(<RigMarkBenchPage spark={makeSpark("spark-1")} />);
+    await flush();
+    const results = container.querySelector(".bp-card .bp-table");
+    expect(results?.querySelector("th")?.textContent).toBe("Lanes");
+    expect(results?.classList.contains("bp-table")).toBe(true);
   });
 });

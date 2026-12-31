@@ -13,6 +13,7 @@ import { BenchTargetFrame, type BenchTargetProps } from "./BenchTargetFrame";
 import { HistoryTable, PageCard, PageEmpty, PageLayout, ShowArchivedCheck } from "./pageParts";
 import { useBenchArchive, visibleArchived } from "./benchArchive";
 import type { HistoryRow } from "./historyRows";
+import { formatRigmarkRate, rigmarkLaneMedian, rigmarkModeLabel, rigmarkReceiptCell } from "./rigmarkHistory";
 import { formatDuration } from "../../../shared/formatDuration";
 import {
   defaultRigmarkMaxTokens,
@@ -67,20 +68,21 @@ function flagIssue(job: RigMarkBenchJob) {
 }
 
 function historyRow(job: RigMarkBenchJob, t: (key: string, options?: Record<string, string | number>) => string): HistoryRow {
-  const receipt = job.results.find((cell) => cell.protocol5) ?? job.results[0];
-  const code = receipt?.lanes.code?.decodeTps.median;
-  const sweep = job.config.cells.some((cell) => !cell.protocol5) || job.config.cells.length > 1;
+  const receipt = rigmarkReceiptCell(job);
+  const code = formatRigmarkRate(rigmarkLaneMedian(receipt, "code"));
+  const prose = formatRigmarkRate(rigmarkLaneMedian(receipt, "prose"));
+  const sweep = (job.config.cells ?? []).some((cell) => !cell.protocol5) || (job.config.cells?.length ?? 0) > 1;
   return {
     id: job.benchId,
     startedAt: job.startedAt,
     status: job.status,
     label: sweep ? t("rigmark.historySweep", { count: job.config.cells.length }) : t("rigmark.protocol5Cell"),
     model: job.config.modelId,
-    headline: code != null ? `${code.toFixed(1)} tok/s` : "—",
-    detail: [
-      t("rigmark.trialValue", { trial: job.config.trial }),
-      flagIssue(job) ? t("rigmark.flagRejected") : null,
-    ].filter(Boolean).join(" · "),
+    headline: code,
+    detail: flagIssue(job) ? t("rigmark.flagRejected") : "",
+    mode: rigmarkModeLabel(job),
+    code,
+    prose,
   };
 }
 
@@ -361,7 +363,7 @@ function RigMarkPanel(target: BenchTargetProps) {
           {job.results.map((cell) => (
             <div key={`${cell.thinking}-${cell.effort}-${cell.temperature}`} className="bench-field">
               <h3 className="bench-sheet__section-title">{cellLabel(cell, t)}</h3>
-              <table className="bench-history">
+              <table className="bp-table">
                 <thead>
                   <tr>
                     <th>{t("rigmark.lanes")}</th>
@@ -417,6 +419,9 @@ function RigMarkPanel(target: BenchTargetProps) {
             rows={history.map((entry) => historyRow(entry, t))}
             activeId={job?.benchId ?? null}
             labelHeader={t("rigmark.receipt")}
+            modeHeader={t("rigmark.mode")}
+            codeHeader={t("rigmark.lane.code")}
+            proseHeader={t("rigmark.lane.prose")}
             archiveKind="rigmark"
             busy={running || starting}
             showArchived={showArchived}

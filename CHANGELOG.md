@@ -9,6 +9,9 @@ Format: version sections are listed newest first.
 
 ## [Unreleased]
 
+### Changed
+- **RigMark history lists Code and Prose separately, with a compact Mode column.** Mode shows thinking, effort, temperature, and max tokens. Older saved runs fill those columns from the stored cell summaries or samples.
+
 ### Added
 - **RigMark is a Protocol 5 decode receipt beside Decode.** It runs five varied code, prose, and structured samples at temperature 0, thinking on, low effort, an 8,192-token cap, and a natural stop, then reports the median and range. The same trial can sweep thinking on or off, effort, temperature, and the max-token cap, which defaults to 8,192 and can rise to the tokens the model context still has after the prompt. If an engine rejects a thinking or effort flag, the page records the fallback instead of treating the run as a clean Protocol 5 receipt. A cap other than 8,192 is a sweep cell, not Protocol 5.
 - **Playground keeps generating after the phone sleeps, and restores the reply on wake.** The server caches the turn, Stop still cancels it, and the page reads the finished or still-running job when it becomes visible again. A recovered reply keeps the engine stop reason, including End of turn.

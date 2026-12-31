@@ -101,6 +101,7 @@
     "gatePass": "passed",
     "gateFail": "failed",
     "receipt": "Receipt",
+    "mode": "Mode",
     "protocol5Cell": "Protocol 5",
     "sweepCell": "Sweep",
     "on": "on",

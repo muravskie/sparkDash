@@ -19,6 +19,10 @@ export interface HistoryRow {
   headline: string;
   /** Secondary facts for the same run. */
   detail: string;
+  /** Compact sampling label, used by RigMark instead of a single Result column. */
+  mode?: string;
+  code?: string;
+  prose?: string;
 }
 
 export interface BenchmarkHistoryLabels {
