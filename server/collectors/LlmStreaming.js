@@ -544,6 +544,8 @@ export async function pollServerGenerationRates(
  *   payload instead of stripping — stripping lets hybrid models think by default.
  * - thinking: whether the request intended reasoning on (default false)
  * - apiKey: optional Bearer token for OpenAI-compatible gateways
+ * - collectReceipt: keep visible/reasoning text plus finish reason, [DONE], and
+ *   measured SSE event count. Used by the RigMark receipt; does not change Decode.
  */
 export async function runStreamingRequest(
   url,
@@ -552,6 +554,7 @@ export async function runStreamingRequest(
   {
     debug = false,
     collectContent = false,
+    collectReceipt = false,
     onDelta = null,
     onEvent = null,
     retryOnThinking400 = false,
@@ -561,7 +564,8 @@ export async function runStreamingRequest(
 ) {
   const result = await runStreamingRequestOnce(url, body, signal, {
     debug,
-    collectContent,
+    collectContent: collectContent || collectReceipt,
+    collectReceipt,
     onDelta,
     onEvent,
     apiKey,
@@ -582,7 +586,7 @@ export async function runStreamingRequest(
               : {},
         })
       : thinkingOffFallbackBody(body);
-    const retryOpts = { debug, collectContent, onDelta, onEvent, apiKey };
+    const retryOpts = { debug, collectContent: collectContent || collectReceipt, collectReceipt, onDelta, onEvent, apiKey };
     const retried = await runStreamingRequestOnce(url, retryBody, signal, retryOpts);
     if (
       retried.error &&
@@ -601,13 +605,13 @@ export async function runStreamingRequest(
  * @param {string} url
  * @param {Record<string, unknown>} body
  * @param {AbortSignal} signal
- * @param {{ debug?: boolean, collectContent?: boolean, onDelta?: Function | null, onEvent?: Function | null, apiKey?: string | null }} opts
+ * @param {{ debug?: boolean, collectContent?: boolean, collectReceipt?: boolean, onDelta?: Function | null, onEvent?: Function | null, apiKey?: string | null }} opts
  */
 async function runStreamingRequestOnce(
   url,
   body,
   signal,
-  { debug = false, collectContent = false, onDelta = null, onEvent = null, apiKey = null } = {}
+  { debug = false, collectContent = false, collectReceipt = false, onDelta = null, onEvent = null, apiKey = null } = {}
 ) {
   const t0 = performance.now();
   /** @type {number | null} */
@@ -642,8 +646,10 @@ async function runStreamingRequestOnce(
   let reasoningContent = "";
   let answerContent = "";
   let sseEventCount = 0;
+  let measuredSseEvents = 0;
+  let streamDoneMarker = false;
   let firstSseDataPreview = null;
-  const keepContent = Boolean(debug || collectContent);
+  const keepContent = Boolean(debug || collectContent || collectReceipt);
   const deltaCb = typeof onDelta === "function" ? onDelta : null;
   const eventCb = typeof onEvent === "function" ? onEvent : null;
 
@@ -697,7 +703,11 @@ async function runStreamingRequestOnce(
           const trimmed = line.trim();
           if (!trimmed.startsWith("data:")) continue;
           const data = trimmed.slice(5).trim();
-          if (!data || data === "[DONE]") continue;
+          if (!data) continue;
+          if (data === "[DONE]") {
+            streamDoneMarker = true;
+            continue;
+          }
 
           if (debug) {
             sseEventCount += 1;
@@ -756,12 +766,13 @@ async function runStreamingRequestOnce(
           }
 
           const choice = json.choices?.[0];
-          if (debug && choice?.finish_reason) finishReason = String(choice.finish_reason);
+          if (choice?.finish_reason && (debug || collectReceipt)) finishReason = String(choice.finish_reason);
 
           const { answer, reasoning, tokenChunks, toolCalls } = extractDeltaPieces(choice);
           if (tokenChunks > 0 || toolCalls.length > 0) {
             const now = performance.now();
             if (tokenChunks > 0) {
+              measuredSseEvents += 1;
               if (tFirst == null) tFirst = now;
               tLast = now;
               // Tool-call argument text is not an answer, so it does not start ttftContentMs.
@@ -859,6 +870,13 @@ async function runStreamingRequestOnce(
     out.content = content;
     out.answer = answerContent;
     out.reasoning = reasoningContent;
+  }
+
+  if (collectReceipt) {
+    out.finishReason = finishReason;
+    out.streamDoneMarker = streamDoneMarker;
+    out.measuredSseEvents = measuredSseEvents;
+    out.usage = usage;
   }
 
   if (debug) {

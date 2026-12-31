@@ -3,7 +3,7 @@ import { benchTypeById } from "./benchCatalog";
 import { BenchPageShell } from "./BenchPageShell";
 import { BenchSparksContext } from "./SparkChips";
 import { useBenchSpark } from "./useBenchSpark";
-import { DecodeBenchPage, PrefillBenchPage, QualityBenchPage, QualityComparePage } from "./sparkdash";
+import { DecodeBenchPage, PrefillBenchPage, QualityBenchPage, QualityComparePage, RigMarkBenchPage } from "./sparkdash";
 import { ToolEvalBenchPage } from "./tooleval/ToolEvalBenchPage";
 import { ToolEvalUiPage } from "./tooleval/ToolEvalUiPage";
 import { CampaignPage } from "./campaign/CampaignPage";
@@ -23,6 +23,7 @@ export function BenchPage({ type, sparks, benchShareImage = false }: BenchPagePr
   let body;
   if (!bench) body = <p className="page-stub">{t("page.unknown")}</p>;
   else if (type === "decode") body = <DecodeBenchPage spark={spark} benchShareImage={benchShareImage} />;
+  else if (type === "rigmark") body = <RigMarkBenchPage spark={spark} benchShareImage={benchShareImage} />;
   else if (type === "prefill") body = <PrefillBenchPage spark={spark} benchShareImage={benchShareImage} />;
   else if (type === "quality") body = <QualityBenchPage spark={spark} benchShareImage={benchShareImage} />;
   else if (type === "quality-compare") body = <QualityComparePage />;

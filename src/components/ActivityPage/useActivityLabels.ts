@@ -48,6 +48,7 @@ export function useActivityLabels() {
   };
   const bench: Record<string, string> = {
     decode: t("type.benchDecode"),
+    rigmark: t("type.benchRigmark"),
     prefill: t("type.benchPrefill"),
     quality: t("type.benchQuality"),
   };

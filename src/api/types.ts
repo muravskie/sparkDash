@@ -1848,6 +1848,117 @@ export interface StartDecodeBenchRequest {
   provider?: string;
 }
 
+// ─── RigMark Protocol 5 receipt ──────────────────────────
+export type RigMarkLane = "code" | "prose" | "structured";
+export type RigMarkEffort = "" | "low" | "medium" | "high" | "xhigh";
+
+export interface RigMarkSample {
+  kind: RigMarkLane;
+  run: number;
+  prompt: string;
+  nonce: string;
+  output: string;
+  decodeTps: number;
+  completionTokens: number;
+  timeToLastOutputMs: number;
+  finishReason: string | null;
+  streamDoneMarker: boolean;
+  gate: { valid: boolean; error?: string };
+  wiring: string;
+  flagStatus: "accepted" | "fallback" | "rejected" | "error" | "cancelled";
+  flagRejections: Array<{ wiring: string; error: string }>;
+  error: string | null;
+}
+
+export interface RigMarkLaneSummary {
+  decodeTps: { median: number | null; minimum: number | null; maximum: number | null };
+  timeToLastOutputSeconds: { median: number | null; minimum: number | null; maximum: number | null };
+  gate: { passed: number; total: number };
+  outputTokens: number[];
+  flagRejected: boolean;
+}
+
+export interface RigMarkCellResult {
+  thinking: boolean;
+  effort: RigMarkEffort;
+  temperature: number;
+  protocol5: boolean;
+  lanes: Partial<Record<RigMarkLane, RigMarkLaneSummary>>;
+  samples: RigMarkSample[];
+}
+
+export interface RigMarkBenchConfig {
+  port: number;
+  modelId: string | null;
+  protocol: number;
+  generator: string;
+  comparisonId: string;
+  trial: string;
+  seed: number;
+  maxTokens: number;
+  lanes: RigMarkLane[];
+  thinkings: boolean[];
+  efforts: RigMarkEffort[];
+  temperatures: number[];
+  cells: Array<{ thinking: boolean; effort: RigMarkEffort; temperature: number; protocol5: boolean }>;
+  host?: string;
+  tls?: boolean;
+  provider?: string;
+}
+
+export interface RigMarkBenchJob {
+  benchId: string;
+  sparkId: string;
+  status: "running" | "completed" | "failed" | "cancelled";
+  startedAt: number;
+  completedAt: number | null;
+  config: RigMarkBenchConfig;
+  progress: {
+    completedSamples: number;
+    totalSamples: number;
+    currentCell: { thinking: boolean; effort: RigMarkEffort; temperature: number; protocol5: boolean } | null;
+    currentLane: RigMarkLane | null;
+    currentRun: number | null;
+    message: string;
+    liveTps: number | null;
+  };
+  results: RigMarkCellResult[];
+  engine?: unknown;
+  error: string | null;
+  durationMs: number;
+}
+
+export interface RigMarkBenchListResponse {
+  active: RigMarkBenchJob | null;
+  last: RigMarkBenchJob | null;
+  history: RigMarkBenchJob[];
+  defaults: {
+    protocol: number;
+    lanes: RigMarkLane[];
+    temperatures: number[];
+    defaultTemperatures: number[];
+    defaultThinkings: boolean[];
+    defaultEfforts: RigMarkEffort[];
+    maxTokens: number;
+    seed: number;
+    comparisonId: string;
+  };
+}
+
+export interface StartRigMarkBenchRequest {
+  port?: number;
+  modelId?: string | null;
+  lanes?: RigMarkLane[];
+  thinkings?: boolean[];
+  efforts?: RigMarkEffort[];
+  temperatures?: number[];
+  maxTokens?: number;
+  trial?: string;
+  host?: string;
+  tls?: boolean;
+  provider?: string;
+}
+
 // ─── LLM prefill benchmark ───────────────────────────────
 export interface PrefillBenchConfig {
   port: number;

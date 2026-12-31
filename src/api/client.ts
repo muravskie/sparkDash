@@ -12,6 +12,9 @@ import type {
   TokenHistory,
   DecodeBenchJob,
   DecodeBenchListResponse,
+  RigMarkBenchJob,
+  RigMarkBenchListResponse,
+  StartRigMarkBenchRequest,
   FleetEnergy,
   HealthResponse,
   InferenceActivity,
@@ -357,6 +360,51 @@ export function clearDecodeBenchHistory(
   const q =
     port != null && Number.isInteger(port) ? `?port=${encodeURIComponent(port)}` : "";
   return apiFetch(`/api/sparks/${id}/llm/bench${q}`, { method: "DELETE" });
+}
+
+// ─── RigMark Protocol 5 receipt ───────────────────────
+export function startRigMarkBench(
+  id: string,
+  body: StartRigMarkBenchRequest
+): Promise<RigMarkBenchJob> {
+  return apiFetch(`/api/sparks/${id}/llm/rigmark`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function getRigMarkBench(
+  id: string,
+  benchId: string
+): Promise<RigMarkBenchJob> {
+  return apiFetch(`/api/sparks/${id}/llm/rigmark/${benchId}`);
+}
+
+export function listRigMarkBench(
+  id: string,
+  port?: number
+): Promise<RigMarkBenchListResponse> {
+  const q =
+    port != null && Number.isInteger(port) ? `?port=${encodeURIComponent(port)}` : "";
+  return apiFetch(`/api/sparks/${id}/llm/rigmark${q}`);
+}
+
+export function cancelRigMarkBench(
+  id: string,
+  benchId: string
+): Promise<RigMarkBenchJob> {
+  return apiFetch(`/api/sparks/${id}/llm/rigmark/${benchId}`, {
+    method: "DELETE",
+  });
+}
+
+export function clearRigMarkBenchHistory(
+  id: string,
+  port?: number
+): Promise<{ success: boolean }> {
+  const q =
+    port != null && Number.isInteger(port) ? `?port=${encodeURIComponent(port)}` : "";
+  return apiFetch(`/api/sparks/${id}/llm/rigmark${q}`, { method: "DELETE" });
 }
 
 // ─── LLM prefill benchmark ────────────────────────────

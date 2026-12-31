@@ -341,6 +341,27 @@ export function validateDecodeBudget(concurrencies, maxTokens, limit = DECODE_BE
   return work;
 }
 
+/** Full RigMark sweep at the Protocol 5 cap: 4 temps × (thinking off + 5 efforts) × 15 samples × 8,192 tokens. */
+export const RIGMARK_BENCH_WORK_LIMIT = 3_000_000;
+/** 4 temperatures × (thinking off + 5 efforts) × 3 lanes × 5 samples. */
+export const RIGMARK_FULL_SWEEP_REQUESTS = 360;
+
+export function rigmarkWorkLimit(maxTokens = 8192) {
+  const cap = Number(maxTokens) > 0 ? Number(maxTokens) : 8192;
+  return Math.max(RIGMARK_BENCH_WORK_LIMIT, RIGMARK_FULL_SWEEP_REQUESTS * cap);
+}
+
+export function validateRigmarkBudget(requestCount, maxTokens = 8192, limit) {
+  const workLimit = limit ?? rigmarkWorkLimit(maxTokens);
+  const work = Number(requestCount || 0) * Number(maxTokens || 0);
+  if (!Number.isFinite(work) || work <= 0 || work > workLimit) {
+    const err = new Error(`RigMark benchmark exceeds the ${workLimit}-token work budget`);
+    err.status = 429;
+    throw err;
+  }
+  return work;
+}
+
 export const DECODE_CONTEXT_WORK_LIMIT = 4_000_000;
 
 /** Deep-context decode prefills every stream of every level, so cap the total prompt tokens. */

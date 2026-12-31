@@ -66,6 +66,10 @@
       "label": "解码",
       "blurb": "随并发提升时的生成速度 (tokens/s)。"
     },
+    "rigmark": {
+      "label": "RigMark",
+      "blurb": "Protocol 5 解码回执：五组变化的代码、散文和结构化样本，并可按思考、力度和温度扫描。"
+    },
     "prefill": {
       "label": "预填充",
       "blurb": "不同上下文长度下的提示词处理速度和首 token 时间。"

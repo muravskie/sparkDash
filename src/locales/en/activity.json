@@ -181,6 +181,7 @@
     "shutdown": "Shutdown",
     "wake": "Wake",
     "benchDecode": "Decode bench",
+    "benchRigmark": "RigMark bench",
     "benchPrefill": "Prefill bench",
     "benchQuality": "Quality bench",
     "llmStart": "LLM start",

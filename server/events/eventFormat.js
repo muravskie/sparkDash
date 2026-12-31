@@ -1,10 +1,10 @@
 /** Human-readable event builders shared by index.js, monitors and benches. */
 
-const BENCH_LABEL = { decode: "Decode bench", prefill: "Prefill bench", quality: "Quality bench" };
+const BENCH_LABEL = { decode: "Decode bench", prefill: "Prefill bench", quality: "Quality bench", rigmark: "RigMark bench" };
 
 /**
  * Build an event input for a finished bench job.
- * @param {"decode"|"prefill"|"quality"} kind
+ * @param {"decode"|"prefill"|"quality"|"rigmark"} kind
  * @param {{ status: string, error?: string|null, results?: any }} job
  * @param {string} sparkName
  */

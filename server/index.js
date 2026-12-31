@@ -23,6 +23,7 @@ import {
   validateDecodeBudget,
   validateDecodeContextBudget,
   validatePrefillBudget,
+  validateRigmarkBudget,
 } from "./validate.js";
 import { authStatus, authorizeUpgrade, createAuthMiddleware, createHostGuardMiddleware, isLoopbackBind, setTailscaleName } from "./auth.js";
 import { inspectHealth } from "./health.js";
@@ -56,6 +57,12 @@ import {
   QUALITY_BENCH_DEFAULTS,
   normalizeQualityOptions,
 } from "./collectors/QualityBench.js";
+import {
+  rigmarkBenchManager,
+  RIGMARK_BENCH_DEFAULTS,
+} from "./collectors/RigMarkBench.js";
+import { rigmarkSweepCells } from "../src/shared/rigmarkProtocol.js";
+import { normalizeRigmarkMaxTokens } from "../src/shared/rigmarkLimits.js";
 import { showcaseManager } from "./collectors/ShowcaseManager.js";
 import { InferenceActivityStore } from "./collectors/InferenceActivity.js";
 import { llmProbeHost } from "./collectors/llmHost.js";
@@ -328,7 +335,8 @@ function activeBenchJobCount() {
   return (
     decodeBenchManager.activeCount() +
     prefillBenchManager.activeCount() +
-    qualityBenchManager.activeCount()
+    qualityBenchManager.activeCount() +
+    rigmarkBenchManager.activeCount()
   );
 }
 
@@ -409,7 +417,7 @@ function recordEvent(event) {
   }
 }
 
-for (const [mgr] of [[decodeBenchManager], [prefillBenchManager], [qualityBenchManager]]) {
+for (const [mgr] of [[decodeBenchManager], [prefillBenchManager], [qualityBenchManager], [rigmarkBenchManager]]) {
   mgr.setEventSink((kind, job) => {
     const name = registry.getSpark(job.sparkId)?.name || job.sparkId;
     const ev = benchEvent(kind, job, name);
@@ -491,6 +499,7 @@ function llmStreamSampleBlocked(sparkId) {
     decodeBenchManager.getActive(sparkId) ||
     prefillBenchManager.getActive(sparkId) ||
     qualityBenchManager.getActive(sparkId) ||
+    rigmarkBenchManager.getActive(sparkId) ||
     showcaseManager.getActive(sparkId) ||
     launcherManager.activeJob(sparkId)
   );
@@ -1647,6 +1656,9 @@ app.post("/api/sparks/:id/llm/bench", async (req, res) => {
   if (qualityBenchManager.getActive(spark.id)) {
     return res.status(409).json({ error: "A quality benchmark is already running for this Spark" });
   }
+  if (rigmarkBenchManager.getActive(spark.id)) {
+    return res.status(409).json({ error: "A RigMark benchmark is already running for this Spark" });
+  }
 
   const monitor = monitors.get(req.params.id);
   const ports = Array.isArray(spark.llmPorts) && spark.llmPorts.length
@@ -1836,6 +1848,149 @@ app.delete("/api/sparks/:id/llm/bench/:benchId", (req, res) => {
 });
 
 /**
+ * RigMark Protocol 5 decode receipt, with an optional thinking / effort / temperature sweep.
+ * POST body: { port?, lanes?, thinkings?, efforts?, temperatures?, maxTokens?, trial?, modelId?, host?, tls?, provider? }
+ */
+app.post("/api/sparks/:id/llm/rigmark", async (req, res) => {
+  if (activeBenchJobCount() >= MAX_ACTIVE_BENCH_JOBS) {
+    return res.status(429).json({ error: `Global active benchmark cap (${MAX_ACTIVE_BENCH_JOBS}) reached; wait for a job to finish` });
+  }
+  const spark = registry.getSpark(req.params.id);
+  if (!spark) return res.status(404).json({ error: "Spark not found" });
+  if (spark.workerNode) {
+    return res.status(400).json({ error: "Worker nodes do not expose a local LLM API" });
+  }
+  if (spark.llmMonitoring === false) {
+    return res.status(400).json({ error: "LLM monitoring is disabled for this Spark" });
+  }
+  if (showcaseManager.getActive(spark.id)) {
+    return res.status(409).json({ error: "A prompt showcase is already running for this Spark" });
+  }
+  if (decodeBenchManager.getActive(spark.id)) {
+    return res.status(409).json({ error: "A decode benchmark is already running for this Spark" });
+  }
+  if (prefillBenchManager.getActive(spark.id)) {
+    return res.status(409).json({ error: "A prefill benchmark is already running for this Spark" });
+  }
+  if (qualityBenchManager.getActive(spark.id)) {
+    return res.status(409).json({ error: "A quality benchmark is already running for this Spark" });
+  }
+
+  const monitor = monitors.get(req.params.id);
+  const ports = Array.isArray(spark.llmPorts) && spark.llmPorts.length
+    ? spark.llmPorts
+    : [resolveLlmPort(spark)];
+
+  let target;
+  try {
+    target = await benchHttpTarget(spark, ports, req.body || {});
+  } catch (err) {
+    return res.status(err.status || 400).json({ error: err.message });
+  }
+  const port = target.port;
+
+  let modelId = req.body?.modelId || null;
+  let backend = null;
+  let contextLength = null;
+  if (!target.custom && monitor) {
+    const snap = monitor.snapshot();
+    const llmList = Array.isArray(snap?.metrics?.llm) ? snap.metrics.llm : [];
+    const portIndex = ports.indexOf(port);
+    const llm =
+      (portIndex >= 0 ? llmList[portIndex] : null) ||
+      llmList.find((m) => m?.available) ||
+      llmList[0];
+    if (!modelId) modelId = llm?.modelId || null;
+    backend = backendForPort(llmList, port);
+    contextLength = Number(llm?.contextLength) > 0 ? Number(llm.contextLength) : null;
+  }
+
+  let maxTokens;
+  try {
+    maxTokens = normalizeRigmarkMaxTokens(req.body?.maxTokens, contextLength);
+    const cells = rigmarkSweepCells({
+      lanes: req.body?.lanes,
+      thinkings: req.body?.thinkings,
+      efforts: req.body?.efforts,
+      temperatures: req.body?.temperatures,
+      maxTokens,
+    });
+    validateRigmarkBudget(cells.length * (cells[0]?.lanes.length || 3) * 5, maxTokens);
+  } catch (err) {
+    return res.status(err.status || 400).json({ error: err.message });
+  }
+
+  try {
+    if (!consumeBenchStartQuota(req, res)) return;
+    const job = rigmarkBenchManager.start({
+      sparkId: spark.id,
+      lanIp: llmProbeHost(spark),
+      port,
+      modelId,
+      backend,
+      lanes: req.body?.lanes,
+      thinkings: req.body?.thinkings,
+      efforts: req.body?.efforts,
+      temperatures: req.body?.temperatures,
+      maxTokens,
+      contextLength,
+      trial: req.body?.trial,
+      apiKey: target.apiKey,
+      host: target.provider ? null : target.host,
+      tls: target.tls,
+      provider: target.provider || null,
+      resolveTarget: target.resolveTarget,
+    });
+    res.status(202).json(job);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+app.get("/api/sparks/:id/llm/rigmark", (req, res) => {
+  const spark = registry.getSpark(req.params.id);
+  if (!spark) return res.status(404).json({ error: "Spark not found" });
+  const portRaw = req.query.port;
+  const port = portRaw != null && portRaw !== "" ? parseInt(String(portRaw), 10) : null;
+  res.json({
+    active: rigmarkBenchManager.getActive(spark.id),
+    last: rigmarkBenchManager.getLast(spark.id, Number.isInteger(port) ? port : null),
+    history: rigmarkBenchManager.getHistory(spark.id),
+    defaults: RIGMARK_BENCH_DEFAULTS,
+  });
+});
+
+app.delete("/api/sparks/:id/llm/rigmark", (req, res) => {
+  const spark = registry.getSpark(req.params.id);
+  if (!spark) return res.status(404).json({ error: "Spark not found" });
+  if (rigmarkBenchManager.getActive(spark.id)) {
+    return res.status(409).json({ error: "Cannot clear history while a benchmark is running" });
+  }
+  const portRaw = req.query.port ?? req.body?.port;
+  const port = portRaw != null && portRaw !== "" ? parseInt(String(portRaw), 10) : null;
+  rigmarkBenchManager.clearHistory(spark.id, Number.isInteger(port) ? port : null);
+  res.json({ success: true });
+});
+
+app.get("/api/sparks/:id/llm/rigmark/:benchId", (req, res) => {
+  const spark = registry.getSpark(req.params.id);
+  if (!spark) return res.status(404).json({ error: "Spark not found" });
+  const job = rigmarkBenchManager.getJob(req.params.benchId);
+  if (!job || job.sparkId !== spark.id) {
+    return res.status(404).json({ error: "Benchmark not found" });
+  }
+  res.json(job);
+});
+
+app.delete("/api/sparks/:id/llm/rigmark/:benchId", (req, res) => {
+  const spark = registry.getSpark(req.params.id);
+  if (!spark) return res.status(404).json({ error: "Spark not found" });
+  const job = rigmarkBenchManager.cancel(spark.id, req.params.benchId);
+  if (!job) return res.status(404).json({ error: "Benchmark not found" });
+  res.json(job);
+});
+
+/**
  * Prefill throughput + TTFT at selected context sizes (up to 300k).
  *
  * POST body: { port?, contextSizes: number[] }
@@ -1861,6 +2016,9 @@ app.post("/api/sparks/:id/llm/prefill-bench", async (req, res) => {
   }
   if (qualityBenchManager.getActive(spark.id)) {
     return res.status(409).json({ error: "A quality benchmark is already running for this Spark" });
+  }
+  if (rigmarkBenchManager.getActive(spark.id)) {
+    return res.status(409).json({ error: "A RigMark benchmark is already running for this Spark" });
   }
 
   const monitor = monitors.get(req.params.id);
@@ -2005,6 +2163,10 @@ function qualityBenchAllowed(spark, res) {
   }
   if (prefillBenchManager.getActive(spark.id)) {
     res.status(409).json({ error: "A prefill benchmark is already running for this Spark" });
+    return false;
+  }
+  if (rigmarkBenchManager.getActive(spark.id)) {
+    res.status(409).json({ error: "A RigMark benchmark is already running for this Spark" });
     return false;
   }
 
@@ -3093,6 +3255,9 @@ async function shutdown(signal) {
       "Interrupted — server restarted while the benchmark was running"
     );
     qualityBenchManager.interruptAll(
+      "Interrupted — server restarted while the benchmark was running"
+    );
+    rigmarkBenchManager.interruptAll(
       "Interrupted — server restarted while the benchmark was running"
     );
   } catch (err) {

@@ -2,14 +2,14 @@ import { useSyncExternalStore } from "react";
 
 const STORAGE_KEY = "sparkdash.bench.archived";
 
-export type BenchArchiveKind = "campaign" | "decode" | "prefill" | "quality" | "toolEval";
+export type BenchArchiveKind = "campaign" | "decode" | "rigmark" | "prefill" | "quality" | "toolEval";
 
-const KINDS: readonly BenchArchiveKind[] = ["campaign", "decode", "prefill", "quality", "toolEval"];
+const KINDS: readonly BenchArchiveKind[] = ["campaign", "decode", "rigmark", "prefill", "quality", "toolEval"];
 
 type ArchiveMap = Record<BenchArchiveKind, string[]>;
 
 function emptyMap(): ArchiveMap {
-  return { campaign: [], decode: [], prefill: [], quality: [], toolEval: [] };
+  return { campaign: [], decode: [], rigmark: [], prefill: [], quality: [], toolEval: [] };
 }
 
 function load(): ArchiveMap {

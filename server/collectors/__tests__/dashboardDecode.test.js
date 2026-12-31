@@ -7,7 +7,7 @@ import http from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 
 const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "sparkdash-dashboard-decode-"));
-for (const key of ["BENCH_HISTORY_PATH", "BENCH_ACTIVE_PATH", "PREFILL_BENCH_HISTORY_PATH", "PREFILL_BENCH_ACTIVE_PATH", "QUALITY_BENCH_HISTORY_PATH", "QUALITY_BENCH_ACTIVE_PATH", "QUALITY_BENCH_REFERENCES_PATH", "SHOWCASE_HISTORY_PATH"]) {
+for (const key of ["BENCH_HISTORY_PATH", "BENCH_ACTIVE_PATH", "PREFILL_BENCH_HISTORY_PATH", "PREFILL_BENCH_ACTIVE_PATH", "QUALITY_BENCH_HISTORY_PATH", "QUALITY_BENCH_ACTIVE_PATH", "QUALITY_BENCH_REFERENCES_PATH", "RIGMARK_BENCH_HISTORY_PATH", "RIGMARK_BENCH_ACTIVE_PATH", "SHOWCASE_HISTORY_PATH"]) {
   process.env[key] = path.join(fixtureDir, `${key}.json`);
 }
 const { DecodeBenchManager } = await import("../DecodeBench.js");

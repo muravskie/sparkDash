@@ -66,6 +66,10 @@
       "label": "Decode",
       "blurb": "Generation speed (tokens/s) at rising concurrency."
     },
+    "rigmark": {
+      "label": "RigMark",
+      "blurb": "Protocol 5 decode receipt: five varied code, prose, and structured samples, with an optional thinking, effort, and temperature sweep."
+    },
     "prefill": {
       "label": "Prefill",
       "blurb": "Prompt processing speed and time to first token across context sizes."

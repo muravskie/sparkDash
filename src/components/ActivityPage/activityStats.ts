@@ -92,7 +92,7 @@ const KNOWN_LABELS: Record<string, string> = {
   "power.wake": "Wake",
 };
 
-const BENCH_NAME: Record<string, string> = { decode: "Decode bench", prefill: "Prefill bench", quality: "Quality bench" };
+const BENCH_NAME: Record<string, string> = { decode: "Decode bench", rigmark: "RigMark bench", prefill: "Prefill bench", quality: "Quality bench" };
 const BENCH_STAGE: Record<string, string> = { finished: "", failed: " failed", cancelled: " cancelled" };
 const LLM_ACTION: Record<string, string> = { start: "LLM start", stop: "LLM stop", attach: "LLM attach" };
 

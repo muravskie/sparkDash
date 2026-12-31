@@ -8,6 +8,7 @@ import {
   isAllowedTargetHost,
   validateDecodeBudget,
   validatePrefillBudget,
+  validateRigmarkBudget,
 } from "../../validate.js";
 
 test("target policy requires an allowlisted host and rejects forbidden DNS answers", async () => {
@@ -89,6 +90,9 @@ test("benchmark budgets cap total requested work", () => {
   assert.ok(123 * 2048 <= DECODE_BENCH_WORK_LIMIT);
   assert.equal(validatePrefillBudget([1_024, 8_192], 10_000), 9_216);
   assert.throws(() => validatePrefillBudget([128_000, 256_000, 300_000], 600_000), /work budget/);
+  assert.equal(validateRigmarkBudget(360, 8192), 360 * 8192);
+  assert.equal(validateRigmarkBudget(360, 16384), 360 * 16384);
+  assert.throws(() => validateRigmarkBudget(361, 16384), /work budget/);
 });
 
 test("numeric spellings of a link-local IPv4 address are rejected", () => {

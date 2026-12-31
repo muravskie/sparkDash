@@ -41,6 +41,7 @@ describe("categorize / typeLabel", () => {
   });
   it("humanises labels", () => {
     expect(typeLabel("bench.decode.finished")).toBe("Decode bench");
+    expect(typeLabel("bench.rigmark.finished")).toBe("RigMark bench");
     expect(typeLabel("bench.prefill.failed")).toBe("Prefill bench failed");
     expect(typeLabel("bench.quality.cancelled")).toBe("Quality bench cancelled");
     expect(typeLabel("llm.start.completed")).toBe("LLM start completed");

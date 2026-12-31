@@ -28,6 +28,7 @@ export function BenchPageShell({ type, spark, sparks, onSelectSpark, tools, pick
   const text = (b: BenchType | null) => {
     switch (b?.id) {
       case "decode": return { label: t("catalog.decode.label"), blurb: t("catalog.decode.blurb") };
+      case "rigmark": return { label: t("catalog.rigmark.label"), blurb: t("catalog.rigmark.blurb") };
       case "prefill": return { label: t("catalog.prefill.label"), blurb: t("catalog.prefill.blurb") };
       case "quality": return { label: t("catalog.quality.label"), blurb: t("catalog.quality.blurb") };
       case "quality-compare": return { label: t("catalog.qualityCompare.label"), blurb: t("catalog.qualityCompare.blurb") };

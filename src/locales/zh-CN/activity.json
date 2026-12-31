@@ -181,6 +181,7 @@
     "shutdown": "关机",
     "wake": "唤醒",
     "benchDecode": "解码基准测试",
+    "benchRigmark": "RigMark 基准测试",
     "benchPrefill": "预填充基准测试",
     "benchQuality": "质量基准测试",
     "llmStart": "LLM 启动",

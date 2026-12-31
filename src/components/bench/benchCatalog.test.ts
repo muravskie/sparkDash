@@ -9,6 +9,7 @@ describe("bench catalog", () => {
     expect(benchTypeById("tool-eval-ui")?.subPageOf).toBe("tool-eval");
     expect(NAV_BENCH_TYPES.some((b) => b.id === "tool-eval-ui")).toBe(false);
     expect(NAV_BENCH_TYPES.length).toBe(BENCH_TYPES.length - 2);
+    expect(NAV_BENCH_TYPES.some((b) => b.id === "rigmark")).toBe(true);
   });
 
   it("marks the parent bench active while one of its sub-pages is open", () => {

@@ -2,6 +2,7 @@ import { FlaskIcon, GaugeIcon, PrefillIcon, QualityIcon, WrenchIcon } from "../u
 
 const ICONS: Record<string, typeof FlaskIcon> = {
   decode: GaugeIcon,
+  rigmark: GaugeIcon,
   prefill: PrefillIcon,
   quality: QualityIcon,
   "quality-compare": QualityIcon,
