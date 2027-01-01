@@ -1848,7 +1848,7 @@ app.delete("/api/sparks/:id/llm/bench/:benchId", (req, res) => {
 });
 
 /**
- * RigMark Protocol 5 decode receipt, with an optional thinking / effort / temperature sweep.
+ * RigMark Protocol 6 decode receipt, with an optional thinking / effort / temperature sweep.
  * POST body: { port?, lanes?, thinkings?, efforts?, temperatures?, maxTokens?, trial?, modelId?, host?, tls?, provider? }
  */
 app.post("/api/sparks/:id/llm/rigmark", async (req, res) => {
@@ -1940,6 +1940,21 @@ app.post("/api/sparks/:id/llm/rigmark", async (req, res) => {
       tls: target.tls,
       provider: target.provider || null,
       resolveTarget: target.resolveTarget,
+      local: Boolean(spark.isLocal) && !target.custom,
+      sampleHardware:
+        monitor && !target.custom
+          ? () => {
+              const snap = monitor.snapshot();
+              const gpu = snap?.metrics?.gpu;
+              if (!gpu) return null;
+              return {
+                name: gpu.gpus?.[0]?.name ?? spark.gpuChip ?? null,
+                usage: gpu.usage ?? null,
+                smClockMHz: gpu.throttle?.smClockMHz ?? gpu.gpus?.[0]?.throttle?.smClockMHz ?? null,
+                temperature: gpu.temperature ?? null,
+              };
+            }
+          : null,
     });
     res.status(202).json(job);
   } catch (err) {

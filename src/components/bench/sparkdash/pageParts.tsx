@@ -120,6 +120,7 @@ export function HistoryTable({
   modeHeader,
   codeHeader,
   proseHeader,
+  structuredHeader,
 }: {
   rows: readonly HistoryRow[];
   activeId: string | null;
@@ -137,6 +138,7 @@ export function HistoryTable({
   modeHeader?: string;
   codeHeader?: string;
   proseHeader?: string;
+  structuredHeader?: string;
 }) {
   const { t } = useTranslation("benchmarks");
   const archived = useBenchArchive(archiveKind);
@@ -155,6 +157,7 @@ export function HistoryTable({
               <>
                 <th className="bp-num">{codeHeader}</th>
                 <th className="bp-num">{proseHeader}</th>
+                {structuredHeader ? <th className="bp-num">{structuredHeader}</th> : null}
               </>
             ) : (
               <th className="bp-num">{t("history.result")}</th>
@@ -187,6 +190,11 @@ export function HistoryTable({
                   <td className="bp-num">
                     <strong>{r.prose ?? "—"}</strong>
                   </td>
+                  {structuredHeader ? (
+                    <td className="bp-num">
+                      <strong>{r.structured ?? "—"}</strong>
+                    </td>
+                  ) : null}
                 </>
               ) : (
                 <td className="bp-num">

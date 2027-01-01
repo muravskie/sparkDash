@@ -1,4 +1,4 @@
-export const RIGMARK_PROTOCOL_VERSION: 5;
+export const RIGMARK_PROTOCOL_VERSION: 6;
 export const RIGMARK_DECODE_GENERATOR: "varied-v1";
 export const RIGMARK_COMPARISON_ID: "sparkmodelbench-v1";
 export const RIGMARK_SEED: 20260905;
@@ -37,6 +37,7 @@ export interface RigMarkSweepCell {
   effort: RigMarkEffort | "";
   temperature: number;
   lanes: RigMarkLane[];
+  receipt: boolean;
   protocol5: boolean;
 }
 
@@ -46,6 +47,7 @@ export function rigmarkCases(trial: string, comparisonId?: string): RigMarkCase[
 export function parseJsonUnique(text: string, options?: { integersOnly?: boolean }): unknown;
 export function gateRigmarkSample(row: Record<string, unknown>, spec: RigMarkSpec | null): RigMarkGate;
 export function summariseRates(values: number[]): { median: number | null; minimum: number | null; maximum: number | null };
+export function isProtocolReceiptCell(cell: { temperature: number; thinking: boolean; effort: string; maxTokens?: number }): boolean;
 export function isProtocol5Cell(cell: { temperature: number; thinking: boolean; effort: string; maxTokens?: number }): boolean;
 export function rigmarkSweepCells(selection?: {
   lanes?: string[];

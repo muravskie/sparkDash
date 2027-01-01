@@ -23,6 +23,7 @@ export interface HistoryRow {
   mode?: string;
   code?: string;
   prose?: string;
+  structured?: string;
 }
 
 export interface BenchmarkHistoryLabels {

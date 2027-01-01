@@ -56,7 +56,14 @@ async function engine(t, { rejectTopLevelEffort = false } = {}) {
     const prompt = body.messages?.find((m) => m.role === "user")?.content || "";
     const answer = prompt.includes("JSON array containing 50 objects")
       ? structuredAnswer(prompt)
-      : "Visible Protocol 5 answer.";
+      : "Visible Protocol 6 answer.";
+    if (body.stream === false) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({
+        choices: [{ message: { content: answer }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 40, completion_tokens: 24 },
+      }));
+    }
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: answer.slice(0, 12) } }] })}\n\n`);
     res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: answer.slice(12) } }] })}\n\n`);
@@ -69,13 +76,13 @@ async function engine(t, { rejectTopLevelEffort = false } = {}) {
   return { port: server.address().port, bodies };
 }
 
-test("Protocol 5 thinking-on effort uses top-level reasoning_effort first", () => {
+test("Protocol 6 thinking-on effort uses top-level reasoning_effort first", () => {
   const attempts = rigmarkAttemptBodies("fixture", "Request nonce: abc\n\nhello", {
     temperature: 0,
     thinking: true,
     effort: "low",
   });
-  assert.equal(attempts[0].wiring, "protocol5-effort");
+  assert.equal(attempts[0].wiring, "protocol-effort");
   assert.equal(attempts[0].body.reasoning_effort, "low");
   assert.equal(attempts[0].body.temperature, 0);
   assert.equal(attempts[0].body.seed, 20260905);
@@ -95,7 +102,7 @@ test("thinking off sends disable flags and no effort", () => {
   assert.equal(attempts[0].body.reasoning_effort, undefined);
 });
 
-test("a Protocol 5 receipt runs fifteen varied samples and records gates", async (t) => {
+test("a Protocol 6 receipt runs fifteen varied samples, then matched generation", async (t) => {
   const mock = await engine(t);
   const manager = new RigMarkBenchManager({
     historyPath: path.join(fixtureDir, "run-history.json"),
@@ -108,12 +115,13 @@ test("a Protocol 5 receipt runs fifteen varied samples and records gates", async
     modelId: "fixture",
     trial: "sparkdash-fixture-trial",
   });
-  await until(() => manager.getJob(started.benchId)?.status !== "running");
+  await until(() => manager.getJob(started.benchId)?.status !== "running", 30_000);
   const job = manager.getJob(started.benchId);
   assert.equal(job.status, "completed");
+  assert.equal(job.config.protocol, 6);
   assert.equal(job.config.trial, "sparkdash-fixture-trial");
   assert.equal(job.results.length, 1);
-  assert.equal(job.results[0].protocol5, true);
+  assert.equal(job.results[0].receipt, true);
   assert.equal(job.results[0].samples.length, 15);
   assert.equal(job.results[0].lanes.code.gate.passed, 5);
   assert.equal(job.results[0].lanes.prose.gate.passed, 5);
@@ -122,10 +130,15 @@ test("a Protocol 5 receipt runs fifteen varied samples and records gates", async
   assert.deepEqual(prompts, rigmarkCases("sparkdash-fixture-trial").map((item) => item.prompt));
   assert.equal(mock.bodies[0].reasoning_effort, "low");
   assert.equal(mock.bodies[0].max_tokens, 8192);
-  assert.equal(mock.bodies.every((body) => body.ignore_eos == null && body.min_tokens == null), true);
+  assert.equal(mock.bodies.filter((body) => body.stream !== false).every((body) => body.ignore_eos == null && body.min_tokens == null), true);
+  assert.equal(job.generation.probe, "visible-v2");
+  assert.equal(job.generation.readiness["1"].paired, 8);
+  assert.equal(job.generation.readiness["4"].paired, 8);
+  assert.equal(mock.bodies.filter((body) => body.stream === false).length, 48);
+  assert.equal(mock.bodies.filter((body) => body.stream === false).every((body) => body.chat_template_kwargs?.enable_thinking === false), true);
 });
 
-test("a selected max-token cap is sent on every request and is not Protocol 5", async (t) => {
+test("a selected max-token cap is sent on every request and is not a Protocol 6 receipt", async (t) => {
   const mock = await engine(t);
   const manager = new RigMarkBenchManager({
     historyPath: path.join(fixtureDir, "cap-history.json"),
@@ -145,7 +158,8 @@ test("a selected max-token cap is sent on every request and is not Protocol 5", 
   const job = manager.getJob(started.benchId);
   assert.equal(job.status, "completed");
   assert.equal(job.config.maxTokens, 4096);
-  assert.equal(job.results[0].protocol5, false);
+  assert.equal(job.results[0].receipt, false);
+  assert.equal(job.generation, null);
   assert.equal(mock.bodies.every((body) => body.max_tokens === 4096), true);
 });
 

@@ -1,5 +1,5 @@
 /**
- * RigMark output-cap choices. Protocol 5 defaults to 8,192; the picklist can
+ * RigMark output-cap choices. The Protocol 6 receipt defaults to 8,192; the picklist can
  * rise to the tokens the model context still has after a prompt reserve.
  */
 

@@ -341,7 +341,7 @@ export function validateDecodeBudget(concurrencies, maxTokens, limit = DECODE_BE
   return work;
 }
 
-/** Full RigMark sweep at the Protocol 5 cap: 4 temps × (thinking off + 5 efforts) × 15 samples × 8,192 tokens. */
+/** Full RigMark sweep at the Protocol 6 receipt cap: 4 temps × (thinking off + 5 efforts) × 15 samples × 8,192 tokens. */
 export const RIGMARK_BENCH_WORK_LIMIT = 3_000_000;
 /** 4 temperatures × (thinking off + 5 efforts) × 3 lanes × 5 samples. */
 export const RIGMARK_FULL_SWEEP_REQUESTS = 360;

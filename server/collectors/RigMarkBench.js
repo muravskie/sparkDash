@@ -1,9 +1,10 @@
 /**
- * RigMark Protocol 5 decode receipt, with an optional thinking / effort / temperature sweep.
+ * RigMark Protocol 6 decode receipt, with an optional thinking / effort / temperature sweep.
  *
  * Each job draws one trial, builds the fifteen varied-v1 prompts, and runs every
  * selected sweep cell against those same tasks at concurrency 1 and a natural stop.
- * Protocol 5 uses an 8,192-token cap; the picklist can raise that up to the model window.
+ * A Protocol 6 receipt uses an 8,192-token cap; the picklist can raise that up to the model window.
+ * After a receipt cell, Protocol 6 captures matched ordinary generation and GPU telemetry.
  * DecodeBench is a different protocol and is not reused.
  */
 
@@ -36,6 +37,8 @@ import {
   summariseRates,
 } from "../../src/shared/rigmarkProtocol.js";
 import { normalizeRigmarkMaxTokens } from "../../src/shared/rigmarkLimits.js";
+import { rigmarkGenerationRequestCount } from "../../src/shared/rigmarkGeneration.js";
+import { captureRigmarkGeneration, startRigmarkTelemetry } from "./RigMarkGeneration.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -67,6 +70,8 @@ function publicJob(job) {
     config: { ...job.config },
     progress: { ...job.progress },
     results: job.results,
+    generation: job.generation ?? null,
+    telemetry: job.telemetry ?? null,
     engine: job.engine ?? null,
     error: job.error,
     durationMs:
@@ -98,7 +103,7 @@ function protocol5Body(modelId, userContent, temperature, maxTokens) {
   };
 }
 
-/** Ordered request bodies: Protocol 5 first, then recorded fallbacks if the engine 400s. */
+/** Ordered request bodies: receipt flags first, then recorded fallbacks if the engine 400s. */
 export function rigmarkAttemptBodies(modelId, userContent, { temperature, thinking, effort, maxTokens = RIGMARK_DECODE_CAP }) {
   const base = protocol5Body(modelId, userContent, temperature, maxTokens);
   if (!thinking) {
@@ -111,7 +116,7 @@ export function rigmarkAttemptBodies(modelId, userContent, { temperature, thinki
   }
   const attempts = [];
   if (effort) {
-    attempts.push({ wiring: "protocol5-effort", body: { ...base, reasoning_effort: effort } });
+    attempts.push({ wiring: "protocol-effort", body: { ...base, reasoning_effort: effort } });
     attempts.push({
       wiring: "kwargs-effort",
       body: { ...base, chat_template_kwargs: { reasoning_effort: effort } },
@@ -120,7 +125,7 @@ export function rigmarkAttemptBodies(modelId, userContent, { temperature, thinki
     thinkingOn.chat_template_kwargs.reasoning_effort = effort;
     attempts.push({ wiring: "thinking-on-kwargs", body: thinkingOn });
   } else {
-    attempts.push({ wiring: "protocol5-default", body: { ...base } });
+    attempts.push({ wiring: "protocol-default", body: { ...base } });
     attempts.push({
       wiring: "thinking-on-kwargs",
       body: applyThinkingFlags({ ...base }, modelId, true),
@@ -345,6 +350,8 @@ export class RigMarkBenchManager {
       host: rawHost = null,
       tls: rawTls = false,
       provider: rawProvider = null,
+      sampleHardware = null,
+      local = false,
     } = opts;
 
     if (this.activeBySpark.has(sparkId)) {
@@ -397,7 +404,7 @@ export class RigMarkBenchManager {
       config: {
         port: p,
         modelId: modelId || null,
-        protocol: 5,
+        protocol: 6,
         generator: "varied-v1",
         comparisonId: RIGMARK_COMPARISON_ID,
         trial,
@@ -407,11 +414,12 @@ export class RigMarkBenchManager {
         thinkings,
         efforts: thinkings.includes(true) ? efforts : [],
         temperatures,
-        cells: cells.map(({ thinking, effort, temperature, protocol5 }) => ({
+        cells: cells.map(({ thinking, effort, temperature, receipt }) => ({
           thinking,
           effort,
           temperature,
-          protocol5,
+          receipt,
+          protocol5: false,
         })),
         ...(rawProvider
           ? { provider: String(rawProvider).trim() }
@@ -421,7 +429,10 @@ export class RigMarkBenchManager {
       },
       progress: {
         completedSamples: 0,
-        totalSamples: cells.length * cases.length,
+        totalSamples: cells.length * cases.length
+          + (cells.some((cell) => cell.receipt) && lanes.length === 3
+            ? rigmarkGenerationRequestCount(modelId)
+            : 0),
         currentCell: null,
         currentLane: null,
         currentRun: null,
@@ -429,6 +440,8 @@ export class RigMarkBenchManager {
         liveTps: null,
       },
       results: [],
+      generation: null,
+      telemetry: null,
       engine: null,
       error: null,
       _abort: abort,
@@ -438,6 +451,8 @@ export class RigMarkBenchManager {
       _closeTarget: null,
       _lanIp: lanIp,
       _cases: cases,
+      _sampleHardware: typeof sampleHardware === "function" ? sampleHardware : null,
+      _local: Boolean(local),
     };
     this.jobs.set(benchId, job);
     this.activeBySpark.set(sparkId, benchId);
@@ -494,6 +509,7 @@ export class RigMarkBenchManager {
     let port = job.config.port;
     let tls = Boolean(job.config.tls);
     let resolved = null;
+    let telemetry = null;
     try {
       if (typeof job._resolveTarget === "function") {
         job.progress.message = "Connecting to LLM…";
@@ -514,6 +530,7 @@ export class RigMarkBenchManager {
       }
       const baseUrl = benchBaseUrl(resolved, { host, port, tls });
       const url = `${baseUrl.replace(/\/$/, "")}/v1/chat/completions`;
+      telemetry = startRigmarkTelemetry(job._sampleHardware, { local: job._local });
       if (!job._abort.signal.aborted) {
         job.progress.message = "Probing engine…";
         this._checkpointActive();
@@ -533,6 +550,12 @@ export class RigMarkBenchManager {
         if (Number.isFinite(probedContext) && probedContext > 0) {
           normalizeRigmarkMaxTokens(job.config.maxTokens, probedContext);
         }
+        const decodeSamples = job.config.cells.length * job._cases.length;
+        const generationSamples =
+          job.config.cells.some((cell) => cell.receipt) && job.config.lanes.length === 3
+            ? rigmarkGenerationRequestCount(job.config.modelId)
+            : 0;
+        job.progress.totalSamples = decodeSamples + generationSamples;
       }
 
       for (const cell of job.config.cells) {
@@ -570,6 +593,39 @@ export class RigMarkBenchManager {
         job.results.push(cellResult);
       }
 
+      const receiptCell = job.results.find((cell) => cell.receipt);
+      if (
+        !job._abort.signal.aborted &&
+        receiptCell &&
+        job.config.lanes.length === 3
+      ) {
+        job.progress.currentCell = receiptCell;
+        job.progress.currentLane = null;
+        job.progress.currentRun = null;
+        job.progress.message = "Capturing Protocol 6 generation…";
+        this._checkpointActive();
+        try {
+          job.generation = await captureRigmarkGeneration({
+            url,
+            modelId: job.config.modelId,
+            trial: job.config.trial,
+            abortSignal: job._abort.signal,
+            apiKey: job._apiKey,
+            onProgress: (done, total, width, mode) => {
+              job.progress.message = `Generation ${mode} · ${width} client${width === 1 ? "" : "s"} · ${done}/${total}`;
+              job.progress.completedSamples += 1;
+              this._checkpointActive();
+            },
+          });
+        } catch (err) {
+          job.generation = {
+            probe: null,
+            error: err?.message || String(err),
+            readiness: {},
+          };
+        }
+      }
+
       if (job._abort.signal.aborted) {
         job.status = "cancelled";
         job.error = "Cancelled by user";
@@ -594,6 +650,13 @@ export class RigMarkBenchManager {
         }
       }
     } finally {
+      try {
+        job.telemetry = telemetry
+          ? await telemetry.finish()
+          : { scope: "unavailable", samples: [], peakSmClockMHz: null };
+      } catch {
+        job.telemetry = { scope: "unavailable", samples: [], peakSmClockMHz: null };
+      }
       try {
         job._closeTarget?.();
       } catch {
@@ -700,7 +763,7 @@ export class RigMarkBenchManager {
 export const rigmarkBenchManager = new RigMarkBenchManager();
 
 export const RIGMARK_BENCH_DEFAULTS = {
-  protocol: 5,
+  protocol: 6,
   lanes: [...RIGMARK_LANES],
   temperatures: [0, 0.2, 0.7, 1],
   defaultTemperatures: [0],

@@ -44,7 +44,7 @@ vi.mock("./BenchTargetFrame", () => ({
 }));
 
 const defaults = {
-  protocol: 5,
+  protocol: 6,
   lanes: ["code", "prose", "structured"] as Array<"code" | "prose" | "structured">,
   temperatures: [0, 0.2, 0.7, 1],
   defaultTemperatures: [0],
@@ -65,7 +65,7 @@ function job(overrides: Partial<RigMarkBenchJob> = {}): RigMarkBenchJob {
     config: {
       port: 8888,
       modelId: "fixture-model",
-      protocol: 5,
+      protocol: 6,
       generator: "varied-v1",
       comparisonId: "sparkmodelbench-v1",
       trial: "sparkdash-fixture-trial",
@@ -75,7 +75,7 @@ function job(overrides: Partial<RigMarkBenchJob> = {}): RigMarkBenchJob {
       thinkings: [true],
       efforts: ["low"],
       temperatures: [0],
-      cells: [{ thinking: true, effort: "low", temperature: 0, protocol5: true }],
+      cells: [{ thinking: true, effort: "low", temperature: 0, receipt: true, protocol5: false }],
     },
     progress: {
       completedSamples: 15,
@@ -90,7 +90,8 @@ function job(overrides: Partial<RigMarkBenchJob> = {}): RigMarkBenchJob {
       thinking: true,
       effort: "low",
       temperature: 0,
-      protocol5: true,
+      receipt: true,
+      protocol5: false,
       lanes: {
         code: {
           decodeTps: { median: 40, minimum: 38, maximum: 42 },
@@ -102,6 +103,13 @@ function job(overrides: Partial<RigMarkBenchJob> = {}): RigMarkBenchJob {
         prose: {
           decodeTps: { median: 104.1, minimum: 88, maximum: 119 },
           timeToLastOutputSeconds: { median: 2.4, minimum: 2.2, maximum: 2.6 },
+          gate: { passed: 5, total: 5 },
+          outputTokens: [20, 21, 22, 23, 24],
+          flagRejected: false,
+        },
+        structured: {
+          decodeTps: { median: 188.4, minimum: 180, maximum: 196 },
+          timeToLastOutputSeconds: { median: 1.6, minimum: 1.5, maximum: 1.8 },
           gate: { passed: 5, total: 5 },
           outputTokens: [20, 21, 22, 23, 24],
           flagRejected: false,
@@ -140,10 +148,10 @@ describe("RigMarkBenchPage", () => {
     vi.mocked(startRigMarkBench).mockResolvedValue({ ...job(), status: "running", results: [] });
   });
 
-  it("opens on the Protocol 5 cell and includes High in the effort pills", async () => {
+  it("opens on the Protocol 6 cell and includes High in the effort pills", async () => {
     const { container } = render(<RigMarkBenchPage spark={makeSpark("spark-1")} />);
     await flush();
-    expect(container.textContent).toContain("This selection is a Protocol 5 receipt");
+    expect(container.textContent).toContain("This selection is a Protocol 6 receipt");
     const lanes = container.querySelector('[aria-label="Lanes"]');
     expect([...(lanes?.querySelectorAll("button") ?? [])].every((button) => button.getAttribute("aria-pressed") === "true")).toBe(true);
     const thinking = container.querySelector('[aria-label="Thinking"]');
@@ -164,7 +172,7 @@ describe("RigMarkBenchPage", () => {
     expect([...cap.options].map((option) => option.value)).toContain("16384");
   });
 
-  it("starts the Protocol 5 defaults", async () => {
+  it("starts the Protocol 6 defaults", async () => {
     const { container } = render(<RigMarkBenchPage spark={makeSpark("spark-1")} />);
     await flush();
     const run = [...container.querySelectorAll("button")].find((button) => button.textContent === "Run RigMark")!;
@@ -220,21 +228,38 @@ describe("RigMarkBenchPage", () => {
     const banner = container.querySelector('[role="status"]');
     expect(banner?.textContent).toContain("did not keep the requested thinking or effort flags");
     expect(banner?.textContent).toContain("HTTP 400 unknown field reasoning_effort");
-    expect(container.textContent).toContain("Protocol 5");
+    expect(container.textContent).toContain("Protocol 6");
     expect(container.textContent).toContain("flags rejected");
   });
 
-  it("lists history Code and Prose with a compact Mode and no trial subline", async () => {
+  it("lists history Code, Prose, and Structured with a compact Mode and no trial subline", async () => {
     vi.mocked(listRigMarkBench).mockResolvedValue({ active: null, last: job(), history: [job()], defaults });
     const { container } = render(<RigMarkBenchPage spark={makeSpark("spark-1")} />);
     await flush();
     const history = [...container.querySelectorAll(".bp-table")].at(-1);
     const headers = [...(history?.querySelectorAll("th") ?? [])].map((cell) => cell.textContent);
-    expect(headers).toEqual(expect.arrayContaining(["Mode", "Code", "Prose"]));
+    expect(headers).toEqual(expect.arrayContaining(["Mode", "Code", "Prose", "Structured"]));
+    expect(headers.indexOf("Structured")).toBe(headers.indexOf("Prose") + 1);
     expect(history?.textContent).toContain("on · low · 0 · 8,192");
     expect(history?.textContent).toContain("40.0 tok/s");
     expect(history?.textContent).toContain("104.1 tok/s");
+    expect(history?.textContent).toContain("188.4 tok/s");
     expect(history?.textContent).not.toContain("trial sparkdash-fixture-trial");
+  });
+
+  it("keeps a saved Protocol 5 receipt labeled Protocol 5", async () => {
+    const saved = job({
+      config: {
+        ...job().config,
+        protocol: 5,
+        cells: [{ thinking: true, effort: "low", temperature: 0, protocol5: true }],
+      },
+      results: [{ ...job().results[0], receipt: undefined, protocol5: true }],
+    });
+    vi.mocked(listRigMarkBench).mockResolvedValue({ active: null, last: saved, history: [saved], defaults });
+    const { container } = render(<RigMarkBenchPage spark={makeSpark("spark-1")} />);
+    await flush();
+    expect(container.textContent).toContain("Protocol 5");
   });
 
   it("left-aligns the results table headers with the lane values", async () => {

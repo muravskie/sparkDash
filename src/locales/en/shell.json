@@ -68,7 +68,7 @@
     },
     "rigmark": {
       "label": "RigMark",
-      "blurb": "Protocol 5 decode receipt: five varied code, prose, and structured samples, with an optional thinking, effort, and temperature sweep."
+      "blurb": "Protocol 6 decode receipt: five varied code, prose, and structured samples, with matched generation checks and an optional thinking, effort, and temperature sweep."
     },
     "prefill": {
       "label": "Prefill",

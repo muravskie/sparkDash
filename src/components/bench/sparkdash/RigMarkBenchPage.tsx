@@ -13,7 +13,7 @@ import { BenchTargetFrame, type BenchTargetProps } from "./BenchTargetFrame";
 import { HistoryTable, PageCard, PageEmpty, PageLayout, ShowArchivedCheck } from "./pageParts";
 import { useBenchArchive, visibleArchived } from "./benchArchive";
 import type { HistoryRow } from "./historyRows";
-import { formatRigmarkRate, rigmarkLaneMedian, rigmarkModeLabel, rigmarkReceiptCell } from "./rigmarkHistory";
+import { formatRigmarkRate, rigmarkCellIsReceipt, rigmarkLaneMedian, rigmarkModeLabel, rigmarkProtocolNumber, rigmarkReceiptCell } from "./rigmarkHistory";
 import { formatDuration } from "../../../shared/formatDuration";
 import {
   defaultRigmarkMaxTokens,
@@ -44,7 +44,8 @@ function effortLabel(effort: RigMarkEffort, t: (key: string) => string) {
 }
 
 function cellLabel(
-  cell: { thinking: boolean; effort: RigMarkEffort; temperature: number; protocol5: boolean },
+  cell: { thinking: boolean; effort: RigMarkEffort; temperature: number; receipt?: boolean; protocol5?: boolean },
+  protocol: string,
   t: (key: string, options?: Record<string, string | number>) => string
 ) {
   const effort = cell.thinking ? effortLabel(cell.effort, t) : t("decode.effortZero");
@@ -52,7 +53,7 @@ function cellLabel(
     temperature: cell.temperature,
     thinking: cell.thinking ? t("rigmark.on") : t("rigmark.off"),
     effort,
-    receipt: cell.protocol5 ? t("rigmark.protocol5Cell") : t("rigmark.sweepCell"),
+    receipt: rigmarkCellIsReceipt(cell) ? protocol : t("rigmark.sweepCell"),
   });
 }
 
@@ -67,26 +68,40 @@ function flagIssue(job: RigMarkBenchJob) {
   );
 }
 
+function protocolCellLabel(job: RigMarkBenchJob, t: (key: string) => string) {
+  return rigmarkProtocolNumber(job) === 5 ? t("rigmark.protocol5Cell") : t("rigmark.protocol6Cell");
+}
+
 function historyRow(job: RigMarkBenchJob, t: (key: string, options?: Record<string, string | number>) => string): HistoryRow {
   const receipt = rigmarkReceiptCell(job);
   const code = formatRigmarkRate(rigmarkLaneMedian(receipt, "code"));
   const prose = formatRigmarkRate(rigmarkLaneMedian(receipt, "prose"));
-  const sweep = (job.config.cells ?? []).some((cell) => !cell.protocol5) || (job.config.cells?.length ?? 0) > 1;
+  const structured = formatRigmarkRate(rigmarkLaneMedian(receipt, "structured"));
+  const sweep = (job.config.cells ?? []).some((cell) => !rigmarkCellIsReceipt(cell)) || (job.config.cells?.length ?? 0) > 1;
   return {
     id: job.benchId,
     startedAt: job.startedAt,
     status: job.status,
-    label: sweep ? t("rigmark.historySweep", { count: job.config.cells.length }) : t("rigmark.protocol5Cell"),
+    label: sweep
+      ? t("rigmark.historySweep", { count: job.config.cells.length })
+      : protocolCellLabel(job, t),
     model: job.config.modelId,
     headline: code,
     detail: flagIssue(job) ? t("rigmark.flagRejected") : "",
     mode: rigmarkModeLabel(job),
     code,
     prose,
+    structured,
   };
 }
 
-function isProtocol5Selection(
+function generationRequestCount(modelId: string | null | undefined) {
+  const id = String(modelId || "").toLowerCase();
+  if (id.includes("inkling-2-mini") || id.includes("qwen4-35b-a3b") || id.includes("nemochonk-nano-95b-a7b")) return 32;
+  return 48;
+}
+
+function isProtocolReceiptSelection(
   lanes: RigMarkLane[],
   thinkings: boolean[],
   efforts: RigMarkEffort[],
@@ -128,8 +143,11 @@ function RigMarkPanel(target: BenchTargetProps) {
 
   const effortCount = thinkings.includes(true) ? efforts.length : 0;
   const cellCount = temperatures.length * ((thinkings.includes(false) ? 1 : 0) + effortCount);
-  const requestCount = cellCount * lanes.length * 5;
-  const protocol5Selection = isProtocol5Selection(lanes, thinkings, efforts, temperatures, maxTokens);
+  const receiptSelection = isProtocolReceiptSelection(lanes, thinkings, efforts, temperatures, maxTokens);
+  const generationRequests = receiptSelection
+    ? generationRequestCount(target.providerModel?.id || target.modelId)
+    : 0;
+  const requestCount = cellCount * lanes.length * 5 + generationRequests;
 
   useEffect(() => {
     setMaxTokens((current) => (maxTokenChoices.includes(current) ? current : defaultRigmarkMaxTokens(contextLength)));
@@ -307,7 +325,7 @@ function RigMarkPanel(target: BenchTargetProps) {
           </div>
 
           <p className="bench-sheet__hint">
-            {protocol5Selection ? t("rigmark.protocol5Selection") : t("rigmark.sweepSelection")}
+            {receiptSelection ? t("rigmark.protocol6Selection") : t("rigmark.sweepSelection")}
           </p>
           <p className="bench-sheet__hint">
             {t("rigmark.sweepEstimate", { cells: cellCount, requests: requestCount, tokens: requestCount * maxTokens })}
@@ -352,7 +370,7 @@ function RigMarkPanel(target: BenchTargetProps) {
       {job && job.results.length > 0 && (
         <PageCard title={t("dialog.results")}>
           <p className="bench-sheet__hint">
-            {t("rigmark.trial")}: {job.config.trial} · {t("rigmark.seed", { seed: job.config.seed })} · {t("rigmark.cap", { tokens: job.config.maxTokens })}
+            {protocolCellLabel(job, t)} · {t("rigmark.trial")}: {job.config.trial} · {t("rigmark.seed", { seed: job.config.seed })} · {t("rigmark.cap", { tokens: job.config.maxTokens })}
           </p>
           {flagIssues.length > 0 && (
             <p className="bench-sheet__error" role="status">
@@ -362,7 +380,7 @@ function RigMarkPanel(target: BenchTargetProps) {
           )}
           {job.results.map((cell) => (
             <div key={`${cell.thinking}-${cell.effort}-${cell.temperature}`} className="bench-field">
-              <h3 className="bench-sheet__section-title">{cellLabel(cell, t)}</h3>
+              <h3 className="bench-sheet__section-title">{cellLabel(cell, protocolCellLabel(job, t), t)}</h3>
               <table className="bp-table">
                 <thead>
                   <tr>
@@ -403,6 +421,43 @@ function RigMarkPanel(target: BenchTargetProps) {
               </details>
             </div>
           ))}
+          {job.generation && (
+            <div className="bench-field">
+              <h3 className="bench-sheet__section-title">{t("rigmark.generation")}</h3>
+              <p className="bench-sheet__hint">
+                {t("rigmark.generationProbe", { probe: job.generation.probe || "—" })}
+                {job.generation.family ? ` · ${job.generation.family}` : ""}
+              </p>
+              {job.generation.error && <p className="bench-sheet__error">{job.generation.error}</p>}
+              <table className="bp-table">
+                <thead>
+                  <tr>
+                    <th>{t("rigmark.generationLoad")}</th>
+                    <th>{t("rigmark.generationPairs")}</th>
+                    <th>{t("rigmark.generationOverlap")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(["1", "4"] as const).map((width) => {
+                    const load = job.generation?.readiness?.[width];
+                    return (
+                      <tr key={width}>
+                        <td>{width === "1" ? t("rigmark.generationSerial") : t("rigmark.generationFour")}</td>
+                        <td>
+                          {load ? `${load.paired}/${load.expected}` : "—"}
+                          {load?.exact != null ? ` · ${t("rigmark.generationExact", { count: load.exact })}` : ""}
+                        </td>
+                        <td>{load ? (load.overlap ? t("rigmark.generationOverlapYes") : t("rigmark.generationOverlapNo")) : "—"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {job.telemetry?.peakSmClockMHz != null && (
+                <p className="bench-sheet__hint">{t("rigmark.telemetryPeak", { mhz: job.telemetry.peakSmClockMHz })}</p>
+              )}
+            </div>
+          )}
         </PageCard>
       )}
 
@@ -422,6 +477,7 @@ function RigMarkPanel(target: BenchTargetProps) {
             modeHeader={t("rigmark.mode")}
             codeHeader={t("rigmark.lane.code")}
             proseHeader={t("rigmark.lane.prose")}
+            structuredHeader={t("rigmark.lane.structured")}
             archiveKind="rigmark"
             busy={running || starting}
             showArchived={showArchived}

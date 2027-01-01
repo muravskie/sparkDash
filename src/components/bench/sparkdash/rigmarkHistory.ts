@@ -15,12 +15,20 @@ function unique<T>(values: T[]): T[] {
   return [...new Set(values)];
 }
 
-/** Protocol 5 cell when the run has one, otherwise the first cell with samples. */
+export function rigmarkCellIsReceipt(cell: { receipt?: boolean; protocol5?: boolean } | null | undefined): boolean {
+  return Boolean(cell?.receipt || cell?.protocol5);
+}
+
+/** Protocol receipt cell when the run has one, otherwise the first cell with samples. */
 export function rigmarkReceiptCell(job: RigMarkBenchJob): RigMarkCellResult | null {
-  return job.results.find((cell) => cell.protocol5)
+  return job.results.find((cell) => rigmarkCellIsReceipt(cell))
     ?? job.results.find((cell) => cell.samples.length > 0)
     ?? job.results[0]
     ?? null;
+}
+
+export function rigmarkProtocolNumber(job: RigMarkBenchJob): 5 | 6 {
+  return Number(job.config.protocol) === 5 ? 5 : 6;
 }
 
 /** Lane median from the saved summary, or from the cell samples when the summary is missing. */

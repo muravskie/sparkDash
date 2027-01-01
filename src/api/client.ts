@@ -362,7 +362,7 @@ export function clearDecodeBenchHistory(
   return apiFetch(`/api/sparks/${id}/llm/bench${q}`, { method: "DELETE" });
 }
 
-// ─── RigMark Protocol 5 receipt ───────────────────────
+// ─── RigMark Protocol 6 receipt ───────────────────────
 export function startRigMarkBench(
   id: string,
   body: StartRigMarkBenchRequest

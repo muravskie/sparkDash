@@ -1848,7 +1848,7 @@ export interface StartDecodeBenchRequest {
   provider?: string;
 }
 
-// ─── RigMark Protocol 5 receipt ──────────────────────────
+// ─── RigMark Protocol 6 receipt ──────────────────────────
 export type RigMarkLane = "code" | "prose" | "structured";
 export type RigMarkEffort = "" | "low" | "medium" | "high" | "xhigh";
 
@@ -1882,9 +1882,34 @@ export interface RigMarkCellResult {
   thinking: boolean;
   effort: RigMarkEffort;
   temperature: number;
-  protocol5: boolean;
+  receipt?: boolean;
+  protocol5?: boolean;
   lanes: Partial<Record<RigMarkLane, RigMarkLaneSummary>>;
   samples: RigMarkSample[];
+}
+
+export interface RigMarkGenerationLoad {
+  paired: number;
+  expected: number;
+  exact: number | null;
+  overlap: boolean;
+  reasoning: number;
+}
+
+export interface RigMarkGeneration {
+  probe: string | null;
+  family?: string | null;
+  nonce?: string;
+  model?: string | null;
+  error?: string;
+  readiness?: Record<string, RigMarkGenerationLoad>;
+  rows?: unknown[];
+}
+
+export interface RigMarkTelemetry {
+  scope: string;
+  samples: Array<Record<string, unknown>>;
+  peakSmClockMHz: number | null;
 }
 
 export interface RigMarkBenchConfig {
@@ -1900,7 +1925,7 @@ export interface RigMarkBenchConfig {
   thinkings: boolean[];
   efforts: RigMarkEffort[];
   temperatures: number[];
-  cells: Array<{ thinking: boolean; effort: RigMarkEffort; temperature: number; protocol5: boolean }>;
+  cells: Array<{ thinking: boolean; effort: RigMarkEffort; temperature: number; receipt?: boolean; protocol5?: boolean }>;
   host?: string;
   tls?: boolean;
   provider?: string;
@@ -1916,13 +1941,15 @@ export interface RigMarkBenchJob {
   progress: {
     completedSamples: number;
     totalSamples: number;
-    currentCell: { thinking: boolean; effort: RigMarkEffort; temperature: number; protocol5: boolean } | null;
+    currentCell: { thinking: boolean; effort: RigMarkEffort; temperature: number; receipt?: boolean; protocol5?: boolean } | null;
     currentLane: RigMarkLane | null;
     currentRun: number | null;
     message: string;
     liveTps: number | null;
   };
   results: RigMarkCellResult[];
+  generation?: RigMarkGeneration | null;
+  telemetry?: RigMarkTelemetry | null;
   engine?: unknown;
   error: string | null;
   durationMs: number;

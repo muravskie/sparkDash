@@ -1,11 +1,12 @@
 /**
- * Protocol 5 RigMark decode receipt: varied-v1 prompts, nonces, and output gates.
+ * Protocol 6 RigMark decode receipt: the same varied-v1 prompts as Protocol 5,
+ * plus matched ordinary generation after a clean receipt cell.
  * Reimplemented from the published SparkModelBench / RigMark protocol, not copied.
  */
 
 import { createHash } from "node:crypto";
 
-export const RIGMARK_PROTOCOL_VERSION = 5;
+export const RIGMARK_PROTOCOL_VERSION = 6;
 export const RIGMARK_DECODE_GENERATOR = "varied-v1";
 export const RIGMARK_COMPARISON_ID = "sparkmodelbench-v1";
 export const RIGMARK_SEED = 20260905;
@@ -72,7 +73,7 @@ function sortedChoices(trial, kind, choices) {
 }
 
 /**
- * The fifteen Protocol 5 decode cases for one trial, in request order.
+ * The fifteen Protocol 6 decode cases for one trial, in request order.
  * @param {string} trial
  * @param {string} [comparisonId]
  */
@@ -363,13 +364,18 @@ export function round3(value) {
   return Math.round(Number(value) * 1000) / 1000;
 }
 
-export function isProtocol5Cell({ temperature, thinking, effort, maxTokens = RIGMARK_DECODE_CAP }) {
+export function isProtocolReceiptCell({ temperature, thinking, effort, maxTokens = RIGMARK_DECODE_CAP }) {
   return (
     Number(temperature) === 0 &&
     thinking === true &&
     effort === "low" &&
     Number(maxTokens) === RIGMARK_DECODE_CAP
   );
+}
+
+/** @deprecated Protocol 5 used the same receipt settings. */
+export function isProtocol5Cell(cell) {
+  return isProtocolReceiptCell(cell);
 }
 
 /**
@@ -399,7 +405,8 @@ export function rigmarkSweepCells(selection = {}) {
           effort,
           temperature,
           lanes,
-          protocol5: isProtocol5Cell({ temperature, thinking, effort, maxTokens: selection.maxTokens }),
+          receipt: isProtocolReceiptCell({ temperature, thinking, effort, maxTokens: selection.maxTokens }),
+          protocol5: false,
         });
       }
     }

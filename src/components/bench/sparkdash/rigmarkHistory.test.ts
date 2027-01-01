@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RigMarkBenchJob } from "../../../api/types";
-import { formatRigmarkRate, rigmarkLaneMedian, rigmarkModeLabel, rigmarkReceiptCell } from "./rigmarkHistory";
+import { formatRigmarkRate, rigmarkLaneMedian, rigmarkModeLabel, rigmarkProtocolNumber, rigmarkReceiptCell } from "./rigmarkHistory";
 
 function job(overrides: Partial<RigMarkBenchJob> = {}): RigMarkBenchJob {
   return {
@@ -68,6 +68,7 @@ describe("rigmarkHistory", () => {
     expect(formatRigmarkRate(rigmarkLaneMedian(receipt, "code"))).toBe("97.6 tok/s");
     expect(formatRigmarkRate(rigmarkLaneMedian(receipt, "prose"))).toBe("104.1 tok/s");
     expect(rigmarkModeLabel(job())).toBe("on · low · 0 · 8,192");
+    expect(rigmarkProtocolNumber(job())).toBe(5);
   });
 
   it("backfills a missing lane median from the saved samples", () => {

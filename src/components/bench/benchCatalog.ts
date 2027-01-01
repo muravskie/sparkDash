@@ -21,7 +21,7 @@ export interface BenchType {
 
 export const BENCH_TYPES: readonly BenchType[] = [
   { id: "decode", label: "Decode", blurb: "Generation speed (tokens/s) at rising concurrency.", engine: "sparkdash", family: "sparkDash" },
-  { id: "rigmark", label: "RigMark", blurb: "Protocol 5 decode receipt: five varied code, prose, and structured samples, with an optional thinking, effort, temperature, and max-token sweep.", engine: "sparkdash", family: "sparkDash" },
+  { id: "rigmark", label: "RigMark", blurb: "Protocol 6 decode receipt: five varied code, prose, and structured samples, matched generation checks, and an optional thinking, effort, temperature, and max-token sweep.", engine: "sparkdash", family: "sparkDash" },
   { id: "prefill", label: "Prefill", blurb: "Prompt processing speed and time to first token across context sizes.", engine: "sparkdash", family: "sparkDash" },
   { id: "quality", label: "Quality", blurb: "A fixed, seeded quality suite to compare models, quantisations and KV-cache formats.", engine: "sparkdash", family: "sparkDash" },
   { id: "quality-compare", label: "Quality compare", blurb: "Any two saved quality runs side by side, from any units: where one build is better, in plain words and in numbers.", engine: "sparkdash", family: "sparkDash", subPageOf: "quality" },

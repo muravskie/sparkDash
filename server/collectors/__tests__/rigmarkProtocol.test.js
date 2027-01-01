@@ -36,7 +36,7 @@ const FIXTURE = [
   ["structured", 5, "value", "squared", 44, "435906827edd090abbc6980ccbfc98b0"],
 ];
 
-test("Protocol 5 trial sparkdash-fixture-trial matches the published generator", () => {
+test("Protocol 6 trial sparkdash-fixture-trial matches the published generator", () => {
   const cases = rigmarkCases(FIXTURE_TRIAL);
   assert.equal(cases.length, 15);
   assert.equal(new Set(cases.map((item) => item.prompt)).size, 15);
@@ -103,14 +103,14 @@ test("thinking on and off share a cartesian sweep, and thinking off drops effort
     temperatures: [0, 0.7],
   });
   assert.equal(cells.length, 6);
-  assert.equal(cells.filter((cell) => cell.protocol5).length, 1);
+  assert.equal(cells.filter((cell) => cell.receipt).length, 1);
   assert.deepEqual(
     cells.filter((cell) => !cell.thinking).map((cell) => cell.effort),
     ["", ""]
   );
 });
 
-test("a cap other than 8,192 is a sweep cell, not Protocol 5", () => {
+test("a cap other than 8,192 is a sweep cell, not a Protocol 6 receipt", () => {
   const cells = rigmarkSweepCells({
     lanes: ["code", "prose", "structured"],
     thinkings: [true],
@@ -119,7 +119,7 @@ test("a cap other than 8,192 is a sweep cell, not Protocol 5", () => {
     maxTokens: 16384,
   });
   assert.equal(cells.length, 1);
-  assert.equal(cells[0].protocol5, false);
+  assert.equal(cells[0].receipt, false);
 });
 
 test("max-token choices default to 8,192 and stop at the model output room", () => {
